@@ -84,15 +84,17 @@ async def scrape_links(actor_input: dict, max_posts: int, notes: list[str]) -> l
     return records
 
 
-async def load_records(actor_input: dict, max_posts: int, notes: list[str]) -> list[dict]:
+async def load_records(actor_input: dict, max_posts: int, notes: list[str]) -> tuple[list[dict], int]:
+    """All records, and how many of them (at the start) came from post links."""
     records = await scrape_links(actor_input, max_posts, notes)
+    scraped = len(records)
     dataset_id = (actor_input.get("datasetId") or "").strip()
     if dataset_id:
         await read_dataset(dataset_id, records)
     # Pasted comments (the demo prefill included) are used only when no other source was given.
     if not actor_input.get("postUrls") and not dataset_id:
         records.extend(actor_input.get("comments") or [])
-    return records
+    return records, scraped
 
 
 def thin_post_note(comments: list[Comment]) -> str | None:
@@ -126,16 +128,12 @@ async def run(llm: LlmClient | None = None) -> None:
         actor_input = await Actor.get_input() or {}
         max_posts = max(1, int(actor_input.get("maxPosts") or DEFAULT_MAX_POSTS))
         limit = free_plan_limit(actor_input, Actor.configuration.user_is_paying) if Actor.is_at_home() else None
-        if limit is not None and max_posts > limit:
-            max_posts = limit
-            Actor.log.warning(
-                f"Apify free plan: up to {limit} reports per run. Upgrade your Apify plan "
-                "or add your own Gemini API key to analyse more posts in one run."
-            )
+        if limit is not None:
+            max_posts = min(max_posts, limit)
 
         notes: list[str] = []
         try:
-            records = await load_records(actor_input, max_posts, notes)
+            records, scraped = await load_records(actor_input, max_posts, notes)
         except InputError as error:
             await Actor.fail(status_message=str(error))
             return
@@ -148,6 +146,14 @@ async def run(llm: LlmClient | None = None) -> None:
             await Actor.fail(status_message="Could not find comment text in the input records.")
             return
         ordered = sorted(groups.values(), key=len, reverse=True)[:max_posts]
+        requested = max(len(groups), len([u for u in actor_input.get("postUrls") or [] if (u or "").strip()]))
+        if limit is not None and requested > limit:
+            Actor.log.warning(
+                f"Apify free plan: up to {limit} reports per run. Upgrade your Apify plan "
+                "or add your own Gemini API key to analyse more posts in one run."
+            )
+        # Only posts we fetched ourselves get the "scraper returned few comments" note.
+        from_links = set(normalize_all(records[:scraped]).keys()) if scraped else set()
         Actor.log.info(f"Loaded {len(records)} records in {len(groups)} post(s)")
         llm = llm or make_llm(actor_input)
 
@@ -155,7 +161,7 @@ async def run(llm: LlmClient | None = None) -> None:
         markdown_parts: list[str] = []
         done = skipped = 0
         for number, comments in enumerate(ordered, 1):
-            note = thin_post_note(comments)
+            note = thin_post_note(comments) if comments[0].post_key in from_links else None
             if note:
                 Actor.log.warning(note)
                 notes.append(note)
@@ -184,7 +190,7 @@ async def run(llm: LlmClient | None = None) -> None:
         if markdown_parts:
             await store.set_value("REPORT", "\n---\n\n".join(markdown_parts), content_type="text/markdown")
         message = f"Done: {done} report(s), {skipped} skipped"
-        if limit is not None and len(groups) > limit:
+        if limit is not None and requested > limit:
             message += f" (free plan limit: {limit} posts per run)"
         if skipped:
             message += ". Skipped posts were not charged"

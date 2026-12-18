@@ -17,6 +17,10 @@ MAX_QUOTE_CHARS = 220
 QUOTE_LEAD_CHARS = 60
 MAX_EXAMPLES = 3
 MIN_USABLE_COMMENTS = 10
+# Limits are applied in code: length limits in the response schema make Gemini's
+# constrained decoding too complex (400 "too many states") or very slow.
+MAX_QUESTIONS = 8
+MAX_THEMES = 6
 
 
 class ExamplePhrase(BaseModel):
@@ -50,11 +54,11 @@ class LlmAnalysis(BaseModel):
     sentiment: Literal["positive", "mixed", "negative", "neutral"]
     positiveIds: list[str] = Field(default_factory=list)
     negativeIds: list[str] = Field(default_factory=list)
-    audienceQuestions: list[AudienceQuestion] = Field(default_factory=list, max_length=10)
-    productRequests: list[Theme] = Field(default_factory=list, max_length=8)
+    audienceQuestions: list[AudienceQuestion] = Field(default_factory=list)
+    productRequests: list[Theme] = Field(default_factory=list)
     purchaseIntentIds: list[str] = Field(default_factory=list)
-    topComplaints: list[Theme] = Field(default_factory=list, max_length=8)
-    topPraise: list[Theme] = Field(default_factory=list, max_length=8)
+    topComplaints: list[Theme] = Field(default_factory=list)
+    topPraise: list[Theme] = Field(default_factory=list)
     replyDrafts: list[ReplyDraft] = Field(default_factory=list)
 
 
@@ -366,15 +370,15 @@ def analyze_post(
             "neutral": share(analysed - len(positive) - len(negative)),
             "negative": share(len(negative)),
         },
-        "audienceQuestions": picker.themes(analysis.audienceQuestions, "question", "contentIdea"),
-        "productRequests": picker.themes(analysis.productRequests, "request", "description"),
+        "audienceQuestions": picker.themes(analysis.audienceQuestions, "question", "contentIdea")[:MAX_QUESTIONS],
+        "productRequests": picker.themes(analysis.productRequests, "request", "description")[:MAX_THEMES],
         "purchaseIntent": {
             "mentions": len(intent_ids),
             "share": share(len(intent_ids)),
             "examples": [_quote(known[a]) for a in intent_ids[:MAX_EXAMPLES]],
         },
-        "topComplaints": picker.themes(analysis.topComplaints, "theme", "description", "negative"),
-        "topPraise": picker.themes(analysis.topPraise, "theme", "description", "positive"),
+        "topComplaints": picker.themes(analysis.topComplaints, "theme", "description", "negative")[:MAX_THEMES],
+        "topPraise": picker.themes(analysis.topPraise, "theme", "description", "positive")[:MAX_THEMES],
         "mostLikedComments": [_quote(c) for c in most_liked(comments, spam)],
         "replyDrafts": replies,
     }
