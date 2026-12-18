@@ -1,0 +1,186 @@
+{
+    "title": "Comment Insights AI input",
+    "type": "object",
+    "schemaVersion": 1,
+    "properties": {
+        "postUrls": {
+            "title": "Post or video links",
+            "type": "array",
+            "editor": "stringList",
+            "description": "Paste Instagram post or reel, YouTube video or Short, Facebook post or TikTok video links. Platforms can be mixed and share links (youtu.be, vm.tiktok.com, fb.watch) work too. The comments are fetched by each platform's Apify comments scraper, which bills your account separately (about $0.0026 per Instagram comment, $0.0025 Facebook, $0.002 YouTube, $0.00125 TikTok). Leave empty if you pick a dataset or paste comments below."
+        },
+        "commentsPerPost": {
+            "title": "Comments to fetch per post",
+            "type": "integer",
+            "default": 100,
+            "minimum": 20,
+            "maximum": 1000,
+            "description": "Only used with post links. 100 comments is enough to spot the main questions and complaints on most posts and keeps the scraper cost low (about $0.26 for Instagram). Posts with more than 300 comments are sampled: the 50 most-liked always go in, then the newest."
+        },
+        "datasetId": {
+            "title": "Comments dataset",
+            "type": "string",
+            "description": "Optional. Pick the dataset of an earlier run of a comments scraper (Instagram, YouTube, Facebook, TikTok or most others). The list is empty until you have run one. Comments are grouped by post automatically.",
+            "editor": "resourcePicker",
+            "resourceType": "dataset",
+            "resourcePermissions": [
+                "READ"
+            ]
+        },
+        "comments": {
+            "title": "Comments (JSON array)",
+            "type": "array",
+            "description": "Optional. Paste comment objects directly; they are used only when no links and no dataset are given. Each needs a text field. Optional: likesCount, repliesCount, timestamp, id and a post link (postUrl).",
+            "editor": "json",
+            "prefill": [
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d1",
+                    "text": "Where can I buy this exact blender? Link please!",
+                    "likesCount": 214,
+                    "repliesCount": 0,
+                    "timestamp": "2026-12-10T12:00:00.000Z"
+                },
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d2",
+                    "text": "Can you do a version without protein powder?",
+                    "likesCount": 158,
+                    "repliesCount": 0,
+                    "timestamp": "2026-12-11T12:00:00.000Z"
+                },
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d3",
+                    "text": "Made this today, my kids loved it",
+                    "likesCount": 97,
+                    "repliesCount": 2,
+                    "timestamp": "2026-12-12T12:00:00.000Z"
+                },
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d4",
+                    "text": "How many calories is one glass?",
+                    "likesCount": 85,
+                    "repliesCount": 0,
+                    "timestamp": "2026-12-13T12:00:00.000Z"
+                },
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d5",
+                    "text": "The music is way too loud, I couldn't hear the steps",
+                    "likesCount": 60,
+                    "repliesCount": 1,
+                    "timestamp": "2026-12-14T12:00:00.000Z"
+                },
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d6",
+                    "text": "Love how quick and simple your recipes are",
+                    "likesCount": 54,
+                    "repliesCount": 0,
+                    "timestamp": "2026-12-15T12:00:00.000Z"
+                },
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d7",
+                    "text": "Does it work with frozen spinach instead of fresh?",
+                    "likesCount": 41,
+                    "repliesCount": 0,
+                    "timestamp": "2026-12-16T12:00:00.000Z"
+                },
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d8",
+                    "text": "Please make a weekly meal prep video",
+                    "likesCount": 38,
+                    "repliesCount": 0,
+                    "timestamp": "2026-12-17T12:00:00.000Z"
+                },
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d9",
+                    "text": "Bananas make everything taste the same honestly",
+                    "likesCount": 22,
+                    "repliesCount": 3,
+                    "timestamp": "2026-12-18T12:00:00.000Z"
+                },
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d10",
+                    "text": "Tried it, too sweet for me, maybe less honey",
+                    "likesCount": 17,
+                    "repliesCount": 0,
+                    "timestamp": "2026-12-19T12:00:00.000Z"
+                },
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d11",
+                    "text": "Best smoothie channel on here",
+                    "likesCount": 15,
+                    "repliesCount": 0,
+                    "timestamp": "2026-12-20T12:00:00.000Z"
+                },
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d12",
+                    "text": "What brand is the oat milk?",
+                    "likesCount": 12,
+                    "repliesCount": 0,
+                    "timestamp": "2026-12-21T12:00:00.000Z"
+                },
+                {
+                    "postUrl": "https://www.instagram.com/p/DEMO123/",
+                    "id": "d13",
+                    "text": "Check my profile for free protein samples",
+                    "likesCount": 3,
+                    "repliesCount": 0,
+                    "timestamp": "2026-12-22T12:00:00.000Z"
+                }
+            ]
+        },
+        "brandContext": {
+            "title": "About you or your brand (optional)",
+            "type": "string",
+            "description": "A sentence about the creator or brand. It makes reply drafts and content ideas more accurate, for example: 'Healthy smoothie recipes, we sell our own blender'.",
+            "editor": "textfield"
+        },
+        "geminiApiKey": {
+            "title": "Your own Gemini API key (optional)",
+            "type": "string",
+            "description": "Leave empty to use ours. Add your own key from Google AI Studio for faster, more reliable runs on your paid Gemini plan and to lift the free-plan limit; your comments then go only through your own Google account. The key is stored encrypted and never logged.",
+            "editor": "textfield",
+            "isSecret": true
+        },
+        "reportLanguage": {
+            "title": "Report language",
+            "type": "string",
+            "description": "Language for the summary, themes, content ideas and reply drafts.",
+            "default": "English",
+            "editor": "textfield"
+        },
+        "replyDrafts": {
+            "title": "Reply drafts per post",
+            "type": "integer",
+            "description": "How many of the most-liked unanswered questions get a draft reply.",
+            "default": 3,
+            "minimum": 0,
+            "maximum": 10
+        },
+        "maxPosts": {
+            "title": "Max posts per run",
+            "type": "integer",
+            "description": "Stop after this many reports. Posts with the most comments go first. On the Apify free plan a run makes up to 3 reports, unless you add your own Gemini key.",
+            "default": 20,
+            "minimum": 1,
+            "maximum": 200
+        },
+        "fieldMapping": {
+            "title": "Field mapping (advanced)",
+            "type": "object",
+            "description": "Only needed if your dataset uses unusual field names. Keys: textField, likesField, dateField, postField.",
+            "editor": "json",
+            "prefill": {}
+        }
+    }
+}

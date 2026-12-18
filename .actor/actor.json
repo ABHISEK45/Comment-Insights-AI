@@ -1,0 +1,19 @@
+{
+    "actorSpecification": 1,
+    "name": "comment-insights-ai",
+    "title": "Comment Insights AI: Audience Questions, Requests & Reply Drafts",
+    "description": "Turn Instagram, YouTube, Facebook or TikTok comments into an AI report per post: what your audience asks (content ideas), what they want to buy, top complaints and praise with real quotes, sentiment, spam share and draft replies.",
+    "version": "0.1",
+    "buildTag": "latest",
+    "input": "./input_schema.json",
+    "dockerfile": "../Dockerfile",
+    "storages": {
+        "dataset": "./dataset_schema.json"
+    },
+    "defaultRunOptions": {
+        "build": "latest",
+        "timeoutSecs": 1800,
+        "memoryMbytes": 512
+    },
+    "output": "./output_schema.json"
+}

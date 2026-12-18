@@ -1,0 +1,19 @@
+{
+    "actorOutputSchemaVersion": 1,
+    "title": "Comment Insights AI output",
+    "description": "One report per post: stats, sentiment, audience questions with content ideas, product requests, purchase intent, top complaints and praise with real quotes, most-liked comments, spam share and reply drafts. A readable Markdown version of all reports is saved as REPORT.",
+    "properties": {
+        "reports": {
+            "type": "string",
+            "title": "Reports",
+            "description": "One item per post.",
+            "template": "{{links.apiDefaultDatasetUrl}}/items?view=overview"
+        },
+        "markdownReport": {
+            "type": "string",
+            "title": "Readable report (Markdown)",
+            "description": "All reports from this run as one Markdown document.",
+            "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/REPORT"
+        }
+    }
+}

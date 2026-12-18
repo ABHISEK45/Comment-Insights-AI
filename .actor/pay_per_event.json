@@ -1,0 +1,7 @@
+{
+    "post-report": {
+        "eventTitle": "Post report",
+        "eventDescription": "One AI report for one post or video (up to 300 comments analysed, stats from all of them). Charged only when the report is produced.",
+        "eventPriceUsd": 0.15
+    }
+}

@@ -1,0 +1,63 @@
+{
+    "actorSpecification": 1,
+    "fields": {},
+    "views": {
+        "overview": {
+            "title": "Overview",
+            "transformation": {
+                "fields": [
+                    "platform",
+                    "postUrl",
+                    "commentCount",
+                    "sentiment",
+                    "summary",
+                    "audienceQuestions",
+                    "productRequests",
+                    "topComplaints",
+                    "spamShare"
+                ]
+            },
+            "display": {
+                "component": "table",
+                "properties": {
+                    "platform": {
+                        "label": "Platform",
+                        "format": "text"
+                    },
+                    "postUrl": {
+                        "label": "Post",
+                        "format": "link"
+                    },
+                    "commentCount": {
+                        "label": "Comments",
+                        "format": "number"
+                    },
+                    "sentiment": {
+                        "label": "Sentiment",
+                        "format": "text"
+                    },
+                    "summary": {
+                        "label": "Summary",
+                        "format": "text"
+                    },
+                    "audienceQuestions": {
+                        "label": "Questions & content ideas",
+                        "format": "object"
+                    },
+                    "productRequests": {
+                        "label": "What they want",
+                        "format": "object"
+                    },
+                    "topComplaints": {
+                        "label": "Top complaints",
+                        "format": "object"
+                    },
+                    "spamShare": {
+                        "label": "Spam share",
+                        "format": "number"
+                    }
+                }
+            }
+        }
+    }
+}
