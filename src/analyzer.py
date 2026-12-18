@@ -201,8 +201,10 @@ Rules:
 - purchaseIntentIds: IDs of comments that show they want to buy or try something (price, where to
   buy, link, availability, shipping, "need this").
 - topComplaints and topPraise: at most 6 each, most frequent first. Merge near-duplicates.
-- positiveIds and negativeIds: IDs of clearly positive and clearly negative comments. Leave neutral
-  ones and plain questions out of both.
+- positiveIds and negativeIds: go through every comment and list each one that expresses a positive
+  feeling (praise, love, thanks, excitement, positive emojis) or a negative one (criticism, anger,
+  disappointment, mockery). Leave out only neutral comments and plain questions. The shares shown to the
+  user are counted from these lists, so they must agree with the overall sentiment you give.
 - sentiment: the overall mood of the comments.
 - summary: 2-3 sentences on what the audience thinks and wants.
 - replyDrafts: these unanswered comments are the most liked that look like questions: {targets}.
