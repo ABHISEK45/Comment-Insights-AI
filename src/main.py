@@ -1,0 +1,193 @@
+"""Apify Actor entry point."""
+
+from __future__ import annotations
+
+import asyncio
+
+from apify import Actor
+
+from src.analyzer import PLATFORM_NAMES, AnalysisError, GeminiClient, LlmClient, analyze_post, to_markdown
+from src.normalize import Comment, normalize_all
+from src.sources import SCRAPERS, InputError, cost_cap, group_links, scraper_input
+
+REPORT_EVENT = "post-report"
+MAX_INPUT_RECORDS = 200_000
+DEFAULT_COMMENTS_PER_POST = 100
+MAX_COMMENTS_PER_POST = 1000
+DEFAULT_MAX_POSTS = 20
+FREE_PLAN_MAX_REPORTS = 3
+THIN_POST = 20  # fewer comments than this: say so in the log and status
+
+
+async def read_dataset(dataset_id: str, records: list[dict]) -> None:
+    dataset = await Actor.open_dataset(id=dataset_id, force_cloud=Actor.is_at_home())
+    async for item in dataset.iterate_items(limit=MAX_INPUT_RECORDS, clean=True):
+        records.append(dict(item))
+
+
+async def scrape_platform(platform: str, urls: list[str], per_post: int) -> list[dict]:
+    scraper = SCRAPERS[platform]
+    try:
+        run = await Actor.call(
+            scraper.actor_id,
+            scraper_input(platform, urls, per_post),
+            max_total_charge_usd=cost_cap(platform, len(urls), per_post),
+        )
+    except Exception as error:  # noqa: BLE001 - shown to the user
+        raise InputError(f"Could not fetch {PLATFORM_NAMES[platform]} comments: {error}") from error
+    if run is None:
+        raise InputError(f"Could not start the {PLATFORM_NAMES[platform]} comments scraper.")
+    status = getattr(run.status, "value", run.status)
+    records: list[dict] = []
+    await read_dataset(run.default_dataset_id, records)
+    if status != "SUCCEEDED" and not records:
+        raise InputError(f"Fetching {PLATFORM_NAMES[platform]} comments ended with status {status}.")
+    Actor.log.info(f"Fetched {len(records)} {PLATFORM_NAMES[platform]} comment(s) from {len(urls)} post(s)")
+    return records
+
+
+async def scrape_links(actor_input: dict, max_posts: int, notes: list[str]) -> list[dict]:
+    links = list(actor_input.get("postUrls") or [])
+    by_platform, problems = await asyncio.to_thread(group_links, links)
+    for problem in problems:
+        Actor.log.warning(problem)
+    notes.extend(problems)
+    # Only fetch as many posts as we will analyse, so nobody pays the scraper for posts we skip.
+    kept: dict[str, list[str]] = {}
+    budget = max_posts
+    for platform, urls in by_platform.items():
+        if budget <= 0:
+            break
+        kept[platform] = urls[:budget]
+        budget -= len(kept[platform])
+    if not kept:
+        if problems:
+            raise InputError(problems[0])
+        return []
+    per_post = max(20, min(int(actor_input.get("commentsPerPost") or DEFAULT_COMMENTS_PER_POST), MAX_COMMENTS_PER_POST))
+    total = sum(len(u) for u in kept.values())
+    await Actor.set_status_message(f"Fetching up to {per_post} comments for {total} post(s)")
+    results = await asyncio.gather(
+        *(scrape_platform(p, urls, per_post) for p, urls in kept.items()), return_exceptions=True
+    )
+    records: list[dict] = []
+    errors: list[str] = []
+    for result in results:
+        if isinstance(result, BaseException):
+            errors.append(str(result))
+            Actor.log.warning(str(result))
+        else:
+            records.extend(result)
+    notes.extend(errors)
+    if not records and errors:
+        raise InputError(" ".join(errors))
+    return records
+
+
+async def load_records(actor_input: dict, max_posts: int, notes: list[str]) -> list[dict]:
+    records = await scrape_links(actor_input, max_posts, notes)
+    dataset_id = (actor_input.get("datasetId") or "").strip()
+    if dataset_id:
+        await read_dataset(dataset_id, records)
+    # Pasted comments (the demo prefill included) are used only when no other source was given.
+    if not actor_input.get("postUrls") and not dataset_id:
+        records.extend(actor_input.get("comments") or [])
+    return records
+
+
+def thin_post_note(comments: list[Comment]) -> str | None:
+    if len(comments) >= THIN_POST:
+        return None
+    first = comments[0]
+    name = PLATFORM_NAMES.get(first.platform, "The source")
+    note = f"{name} returned {len(comments)} comments for {first.post_url or 'a post'}"
+    if first.platform == "instagram" and len(comments) <= 15:
+        note += "; free Apify plans are limited to 15 per post"
+    return note
+
+
+def make_llm(actor_input: dict) -> LlmClient:
+    """Use the customer's own Gemini key if they gave one, otherwise ours."""
+    own_key = (actor_input.get("geminiApiKey") or "").strip()
+    if own_key:
+        Actor.log.info("Using the Gemini API key from the input")
+    return GeminiClient(api_key=own_key or None, log=Actor.log.warning)
+
+
+def free_plan_limit(actor_input: dict, is_paying: bool) -> int | None:
+    """Users on Apify's free plan bring no revenue, so without their own key they get a few reports per run."""
+    if is_paying or (actor_input.get("geminiApiKey") or "").strip():
+        return None
+    return FREE_PLAN_MAX_REPORTS
+
+
+async def run(llm: LlmClient | None = None) -> None:
+    async with Actor:
+        actor_input = await Actor.get_input() or {}
+        max_posts = max(1, int(actor_input.get("maxPosts") or DEFAULT_MAX_POSTS))
+        limit = free_plan_limit(actor_input, Actor.configuration.user_is_paying) if Actor.is_at_home() else None
+        if limit is not None and max_posts > limit:
+            max_posts = limit
+            Actor.log.warning(
+                f"Apify free plan: up to {limit} reports per run. Upgrade your Apify plan "
+                "or add your own Gemini API key to analyse more posts in one run."
+            )
+
+        notes: list[str] = []
+        try:
+            records = await load_records(actor_input, max_posts, notes)
+        except InputError as error:
+            await Actor.fail(status_message=str(error))
+            return
+        if not records:
+            await Actor.fail(status_message="No comments found. Add post links, pick a dataset or paste comments.")
+            return
+
+        groups = normalize_all(records, actor_input.get("fieldMapping") or {})
+        if not groups:
+            await Actor.fail(status_message="Could not find comment text in the input records.")
+            return
+        ordered = sorted(groups.values(), key=len, reverse=True)[:max_posts]
+        Actor.log.info(f"Loaded {len(records)} records in {len(groups)} post(s)")
+        llm = llm or make_llm(actor_input)
+
+        store = await Actor.open_key_value_store()
+        markdown_parts: list[str] = []
+        done = skipped = 0
+        for number, comments in enumerate(ordered, 1):
+            note = thin_post_note(comments)
+            if note:
+                Actor.log.warning(note)
+                notes.append(note)
+            await Actor.set_status_message(f"Analysing post {number}/{len(ordered)} ({len(comments)} comments)")
+            try:
+                report = await asyncio.to_thread(
+                    analyze_post,
+                    comments,
+                    llm,
+                    language=actor_input.get("reportLanguage") or "English",
+                    reply_drafts=int(actor_input.get("replyDrafts", 3)),
+                    brand_context=actor_input.get("brandContext") or "",
+                )
+            except AnalysisError as error:
+                skipped += 1
+                Actor.log.warning(f"Skipped {comments[0].post_url or 'a post'}: {error} (not charged)")
+                continue
+
+            result = await Actor.push_data(report, charged_event_name=REPORT_EVENT)
+            markdown_parts.append(to_markdown(report))
+            done += 1
+            if result is not None and result.event_charge_limit_reached:
+                Actor.log.info("Maximum charge for this run reached, stopping.")
+                break
+
+        if markdown_parts:
+            await store.set_value("REPORT", "\n---\n\n".join(markdown_parts), content_type="text/markdown")
+        message = f"Done: {done} report(s), {skipped} skipped"
+        if limit is not None and len(groups) > limit:
+            message += f" (free plan limit: {limit} posts per run)"
+        if skipped:
+            message += ". Skipped posts were not charged"
+        if notes:
+            message += ". " + ". ".join(notes[:3])
+        await Actor.set_status_message(message, is_terminal=True)
