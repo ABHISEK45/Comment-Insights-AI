@@ -28,14 +28,13 @@ For each post or video, one report:
 | Field | Type | Notes |
 |---|---|---|
 | `postUrls` | string list | Instagram, YouTube, Facebook or TikTok post/video links, mixed platforms allowed. Short links expanded. |
-| `commentsPerPost` | integer, default 200, 20-1000 | How many comments the scraper fetches per post (newest or top, see below). |
+| `commentsPerPost` | integer, default 100, 20-1000 | How many comments the scraper fetches per post. The only comment-count field in the form. |
 | `datasetId` | resourcePicker, dataset, `READ` | Dataset of an earlier run of any comments scraper. |
 | `comments` | JSON array | Pasted comments. Used only when no link and no dataset are given (demo prefill lives here). |
 | `brandContext` | text, optional | One sentence about the creator/brand, improves reply drafts and content ideas. |
 | `geminiApiKey` | secret text, optional | User's own Gemini key. Removes the free-plan limit. |
 | `reportLanguage` | text, default English | |
 | `replyDrafts` | integer, default 3, 0-10 | |
-| `maxCommentsPerPost` | integer, default 300, 20-1000 | Comments sent to the model; stats always use all comments. |
 | `maxPosts` | integer, default 20, 1-200 | Posts with the most comments go first. |
 | `fieldMapping` | object, advanced | Override text / likes / date / post fields for unusual datasets. |
 
@@ -87,8 +86,11 @@ Store Actors works there, and the dataset picker declares `READ`.
 - Spam/bot share is computed in code with simple signals: links, "check my profile / DM
   me / follow back", crypto or WhatsApp promos, phone numbers, the same text posted 3+
   times. Spam comments are excluded from the analysis but counted.
-- Large posts are sampled: the 50 most-liked comments always go in, then the newest, up to
-  `maxCommentsPerPost`. Stats use every comment.
+- Large posts are sampled in code (no form field): all comments up to 300 go to the model;
+  above that the 50 most-liked always go in, then the newest, up to 300. Stats use every comment.
+- Thin posts: under 20 comments the log and status say so ("Instagram returned 15 comments;
+  free Apify plans are limited to 15 per post"). Under 10 usable comments the post is
+  skipped and not charged.
 - Unanswered question = a comment with a question in it (`?` or a question word) and zero
   replies. Reply drafts go to the most-liked of those.
 - A report is charged only when it is produced. A post the model can't analyse is skipped,
@@ -128,9 +130,10 @@ So margin is about $0.10 per report on the main model, more on the free Gemini t
 the Lite fallbacks. Apify keeps 20% of the $0.15, leaving ~$0.12 before Gemini cost.
 
 Scraper cost is billed to the user's own Apify account, on top of our $0.15, when they
-paste links. For 200 comments per post (free tier): Instagram ~$0.52, Facebook ~$0.50,
-YouTube ~$0.40, TikTok ~$0.25. The README says this plainly, and the dataset route
-(they already scraped) costs only the $0.15.
+paste links. At the default 100 comments per post (free tier), total per post:
+Instagram ~$0.41, Facebook ~$0.40, YouTube ~$0.35, TikTok ~$0.28, of which $0.15 is this
+tool. The README puts these totals at the top of the pricing section. The dataset route
+(already scraped) costs only the $0.15.
 
 ## Stack and layout
 Python 3.12, Apify SDK 4.3, google-genai 3.9, Pydantic 2, pytest. Same layout as Review
@@ -148,10 +151,10 @@ quote checks, report), `tests/`.
 6. Live test on Apify with one real post per platform and one dataset, then publish
    (after your OK)
 
-## Open questions
-- Instagram's scraper gives free-plan Apify users only 15 comments per post. Fine to
-  just say so in the README?
-- TikTok: `clockworks/tiktok-comments-scraper` (official, $0.00125/comment) or
-  `apidojo/tiktok-comments-scraper` (community, 4x cheaper at $0.0003, fewer users)?
-  Plan uses clockworks.
-- Default 200 comments per post keeps scraper cost under ~$0.55. Lower to 100?
+## Decisions (Abhishek, 2026-12-18)
+- Default 100 comments per post, maximum 1,000.
+- TikTok: clockworks (official). apidojo only as a backup later if cost is a complaint.
+- Instagram free plan (15 comments): said in the README and handled in the tool (thin-post
+  warning under 20, skip without charge under 10).
+- One comment-count field only (`commentsPerPost`); the AI limit is set in code.
+- README pricing leads with the total cost per post for link users.
