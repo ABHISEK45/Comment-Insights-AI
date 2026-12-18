@@ -41,7 +41,8 @@ For each post or video, one report:
 ## Scrapers per platform and their fields
 Each is called with `Actor.call(..., max_total_charge_usd=cap)` where the cap is
 `price per comment x commentsPerPost x posts + start fee`, so the scraper can never cost
-more than the user asked for. Prices below are the FREE-tier prices (paid tiers are lower).
+more than the user asked for. Some scrapers refuse a limit under their own minimum (YouTube: $0.50);
+then the run is retried with that minimum, which is still only a ceiling. Prices below are the FREE-tier prices (paid tiers are lower).
 
 | Platform | Scraper | Input we send | Price per comment |
 |---|---|---|---|

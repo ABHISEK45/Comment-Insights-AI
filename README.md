@@ -31,7 +31,7 @@ What one post costs in total when you paste a link, at the default 100 comments 
 
 **This tool charges $0.15 per post report**, plus a tiny $0.00005 start fee per run. You pay only for reports that are produced: if a post can't be analysed, it isn't charged.
 
-The comments are fetched by Apify's own comments scraper for each platform, which bills **your** Apify account separately: [Instagram Comments Scraper](https://apify.com/apify/instagram-comment-scraper), [YouTube Comments Scraper](https://apify.com/streamers/youtube-comments-scraper), [Facebook Comments Scraper](https://apify.com/apify/facebook-comments-scraper) and [TikTok Comments Scraper](https://apify.com/clockworks/tiktok-comments-scraper). The prices above are for the Apify free plan; paid plans pay less per comment. The Actor caps each scraper's charge at the number of comments you asked for, so it can't cost more.
+The comments are fetched by Apify's own comments scraper for each platform, which bills **your** Apify account separately: [Instagram Comments Scraper](https://apify.com/apify/instagram-comment-scraper), [YouTube Comments Scraper](https://apify.com/streamers/youtube-comments-scraper), [Facebook Comments Scraper](https://apify.com/apify/facebook-comments-scraper) and [TikTok Comments Scraper](https://apify.com/clockworks/tiktok-comments-scraper). The prices above are for the Apify free plan; paid plans pay less per comment. The Actor asks each scraper for exactly the number of comments you chose and sets a spending limit on its run, so it can't run away. You pay only for the comments actually fetched.
 
 **Already scraped the comments?** Pick that dataset instead and you pay only the $0.15 per post.
 
