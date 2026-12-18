@@ -176,6 +176,7 @@ def build_prompt(
     reply_aliases: list[str],
     language: str,
     brand_context: str,
+    reply_count: int = 3,
 ) -> str:
     targets = ", ".join(reply_aliases) or "none"
     context = brand_context.strip() or "not given"
@@ -204,7 +205,9 @@ Rules:
   ones and plain questions out of both.
 - sentiment: the overall mood of the comments.
 - summary: 2-3 sentences on what the audience thinks and wants.
-- replyDrafts: write one reply for each of these comment IDs: {targets}. Replies are friendly, short
+- replyDrafts: these unanswered comments are the most liked that look like questions: {targets}.
+  Pick up to {reply_count} that are real questions the creator can usefully answer (skip rhetorical
+  questions, "anyone here in 2025?" check-ins and jokes) and write one reply each. Replies are friendly, short
   (1-3 sentences), answer only what the post or the comments make clear, never make up facts,
   prices or dates, and never name the commenter.
 - Write all text in {language}.
@@ -313,7 +316,8 @@ def analyze_post(
     # Short IDs (c1, c2...) in the prompt: cheaper than 19-digit platform IDs and hard to mistype.
     known = {f"c{n}": c for n, c in enumerate(sample, 1)}
     alias_of = {id(c): a for a, c in known.items()}
-    targets = pick_reply_targets(sample, reply_drafts)
+    # Up to three times as many candidates as drafts: the model drops rhetorical questions and check-ins.
+    targets = pick_reply_targets(sample, reply_drafts * 3)
     first = comments[0]
     post = {
         "platform": first.platform,
@@ -322,7 +326,7 @@ def analyze_post(
     }
     prompt = build_prompt(
         post, stats, [_comment_line(a, c) for a, c in known.items()],
-        [alias_of[id(c)] for c in targets], language, brand_context,
+        [alias_of[id(c)] for c in targets], language, brand_context, reply_drafts,
     )
 
     last_error: Exception | None = None
@@ -354,6 +358,7 @@ def analyze_post(
         alias = draft.commentId.strip().strip("[]")
         if alias in target_aliases and draft.reply.strip() and alias not in {r["_alias"] for r in replies}:
             replies.append({"_alias": alias, **_quote(known[alias]), "draftReply": draft.reply.strip()})
+    replies = replies[:reply_drafts]
     for reply in replies:
         del reply["_alias"]
 
@@ -430,7 +435,7 @@ def to_markdown(report: dict) -> str:
             lines.append("")
     if report["mostLikedComments"]:
         lines.append("## Most-liked comments")
-        lines += [f"- ({c['likes']} likes) {c['quote']}" for c in report["mostLikedComments"]]
+        lines += [f"- ({_count(c['likes'], 'like')}) {c['quote']}" for c in report["mostLikedComments"]]
         lines.append("")
     if report["replyDrafts"]:
         lines.append("## Draft replies to unanswered questions")

@@ -51,6 +51,17 @@ def clean_text(value: Any) -> str:
     return " ".join(text.split())
 
 
+MAX_TITLE_CHARS = 100
+
+
+def short_title(title: str) -> str:
+    """Facebook gives the whole post text as its title; keep the start, cut at a word."""
+    if len(title) <= MAX_TITLE_CHARS:
+        return title
+    cut = title[:MAX_TITLE_CHARS].rsplit(" ", 1)[0]
+    return cut.rstrip(" ,.;:") + "…"
+
+
 def _first(record: dict, fields: Iterable[str]) -> Any:
     for field in fields:
         value = record.get(field)
@@ -181,7 +192,7 @@ def normalize(record: dict, index: int, mapping: dict | None = None, now: dateti
         comment_id=str(comment_id) if comment_id else f"c{index}",
         post_key=post_key_of(post_url),
         post_url=post_url,
-        post_title=title[:200],
+        post_title=short_title(title),
         platform=platform,
         text=text,
         likes=parse_count(pick("likesField", LIKE_FIELDS)),

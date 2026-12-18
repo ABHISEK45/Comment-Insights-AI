@@ -100,3 +100,11 @@ def test_parsers():
     assert clean_text("a<br>b  @some.one!") == "a b @user!"
     assert clean_text("mail me at x@y.com") == "mail me at x@y.com"
     assert post_key_of("https://youtu.be/x?v=abcdefg") == "youtube:abcdefg"
+
+
+def test_long_facebook_title_is_cut_at_a_word():
+    from src.normalize import short_title
+
+    title = "word " * 40
+    assert short_title(title).endswith("word…") and len(short_title(title)) <= 101
+    assert short_title("Short one") == "Short one"

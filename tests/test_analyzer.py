@@ -116,4 +116,13 @@ def test_llm_failure_becomes_analysis_error():
 def test_prompt_lists_reply_targets_and_language():
     prompt = build_prompt({"platform": "youtube", "title": "T"}, {"commentCount": 1}, ["[c1] 3 likes: hi?"],
                           ["c1"], "German", "")
-    assert "YouTube" in prompt and "German" in prompt and "these comment IDs: c1" in prompt
+    assert "YouTube" in prompt and "German" in prompt and "look like questions: c1" in prompt and "Pick up to 3" in prompt
+
+
+def test_reply_drafts_capped_at_requested_count():
+    answer = {**ANSWER, "replyDrafts": [
+        {"commentId": "c1", "reply": "a"}, {"commentId": "c5", "reply": "b"}, {"commentId": "c8", "reply": "c"}]}
+    llm = FakeLlm([json.dumps(answer)])
+    report = analyze_post(make_comments(), llm, reply_drafts=1)
+    assert [d["draftReply"] for d in report["replyDrafts"]] == ["a"]
+    assert "c1, c5, c8" in llm.prompts[0]  # three candidates for one draft
