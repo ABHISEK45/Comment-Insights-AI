@@ -1,0 +1,430 @@
+"""LLM analysis: build the prompt, validate the answer, and assemble the report."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, Field, ValidationError
+
+from src.normalize import Comment
+from src.stats import compute_stats, find_spam, most_liked, pick_reply_targets, sample_comments
+
+MAX_CHARS_PER_COMMENT = 400
+MAX_QUOTE_CHARS = 220
+QUOTE_LEAD_CHARS = 60
+MAX_EXAMPLES = 3
+MIN_USABLE_COMMENTS = 10
+
+
+class ExamplePhrase(BaseModel):
+    commentId: str
+    phrase: str
+
+
+class Theme(BaseModel):
+    theme: str
+    description: str
+    commentIds: list[str] = Field(default_factory=list)
+    exampleIds: list[str] = Field(default_factory=list)
+    phrases: list[ExamplePhrase] = Field(default_factory=list)
+
+
+class AudienceQuestion(BaseModel):
+    question: str
+    contentIdea: str
+    commentIds: list[str] = Field(default_factory=list)
+    exampleIds: list[str] = Field(default_factory=list)
+    phrases: list[ExamplePhrase] = Field(default_factory=list)
+
+
+class ReplyDraft(BaseModel):
+    commentId: str
+    reply: str
+
+
+class LlmAnalysis(BaseModel):
+    summary: str
+    sentiment: Literal["positive", "mixed", "negative", "neutral"]
+    positiveIds: list[str] = Field(default_factory=list)
+    negativeIds: list[str] = Field(default_factory=list)
+    audienceQuestions: list[AudienceQuestion] = Field(default_factory=list, max_length=10)
+    productRequests: list[Theme] = Field(default_factory=list, max_length=8)
+    purchaseIntentIds: list[str] = Field(default_factory=list)
+    topComplaints: list[Theme] = Field(default_factory=list, max_length=8)
+    topPraise: list[Theme] = Field(default_factory=list, max_length=8)
+    replyDrafts: list[ReplyDraft] = Field(default_factory=list)
+
+
+class LlmClient(Protocol):
+    def generate_json(self, prompt: str) -> str: ...
+
+
+RETRYABLE_CODES = (429, 500, 502, 503, 504)
+# Free tier per day: the Flash models allow about 20 requests each, the Flash Lite models about 500.
+DEFAULT_MODEL = "gemini-3.6-flash"
+DEFAULT_FALLBACK_MODELS = "gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+# Errors where the request is fine but this model can't serve it; the next model may.
+MODEL_UNAVAILABLE_CODES = (400, 404)
+
+
+def _daily_quota_used_up(error: Exception) -> bool:
+    text = str(error).lower()
+    return "per day" in text or "perday" in text
+
+
+class GeminiClient:
+    """Calls Gemini and asks for JSON that matches LlmAnalysis.
+
+    If the main model is overloaded (429/5xx), it retries briefly and then tries the
+    fallback models in GEMINI_FALLBACK_MODELS (comma separated). A model whose daily
+    free quota is used up is skipped for the rest of the run."""
+
+    def __init__(self, api_key: str | None = None, model: str | None = None, log=None):
+        from google import genai  # imported here so tests don't need the package
+
+        api_key = api_key or os.getenv("GEMINI_API_KEY")
+        main_model = model or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
+        if not api_key:
+            raise RuntimeError("GEMINI_API_KEY is not set")
+        fallbacks = os.getenv("GEMINI_FALLBACK_MODELS", DEFAULT_FALLBACK_MODELS)
+        self.models = [main_model] + [m.strip() for m in fallbacks.split(",") if m.strip() and m.strip() != main_model]
+        # Each request may take at most 90 seconds.
+        self.client = genai.Client(api_key=api_key, http_options={"timeout": 90_000})
+        # Low thinking keeps cost down; set GEMINI_THINKING=medium for harder datasets.
+        self.thinking = (os.getenv("GEMINI_THINKING") or "low").upper()
+        self.log = log or (lambda message: None)
+        self.delays = [5]  # one retry per model, then the next model
+        self.used_up: set[str] = set()
+        self.no_thinking: set[str] = set()  # models that rejected the thinking setting
+
+    def _call(self, model: str, prompt: str) -> str:
+        config = {
+            "response_mime_type": "application/json",
+            "response_schema": LlmAnalysis,
+            "temperature": 0.2,
+        }
+        if model not in self.no_thinking:
+            config["thinking_config"] = {"thinking_level": self.thinking}
+        response = self.client.models.generate_content(model=model, contents=prompt, config=config)
+        return response.text or ""
+
+    def generate_json(self, prompt: str) -> str:
+        from google.genai import errors
+
+        last_error: Exception | None = None
+        for model in self.models:
+            if model in self.used_up:
+                continue
+            for attempt in range(len(self.delays) + 1):
+                try:
+                    return self._call(model, prompt)
+                except errors.APIError as error:
+                    code = getattr(error, "code", None)
+                    last_error = error
+                    if code == 429 and _daily_quota_used_up(error):
+                        self.used_up.add(model)
+                        self.log(f"{model} daily quota used up, trying the next model")
+                        break
+                    if code == 400 and model not in self.no_thinking and "thinking" in str(error).lower():
+                        self.no_thinking.add(model)
+                        self.log(f"{model} rejected the thinking setting, retrying without it")
+                        try:
+                            return self._call(model, prompt)
+                        except errors.APIError as retry_error:
+                            last_error = retry_error
+                            code = getattr(retry_error, "code", None)
+                            error = retry_error
+                    if code in MODEL_UNAVAILABLE_CODES and model != self.models[-1]:
+                        self.log(f"{model} can't take this request ({code}), trying the next model")
+                        break
+                    if code not in RETRYABLE_CODES:
+                        raise
+                    if code == 504:  # a timeout already cost 90 seconds; don't wait for another
+                        self.log(f"{model} timed out, trying the next model")
+                        break
+                    self.log(f"{model} busy ({code}), attempt {attempt + 1}")
+                    if attempt < len(self.delays):
+                        time.sleep(self.delays[attempt])
+            else:
+                self.log(f"{model} still busy, trying the next model")
+        raise last_error or RuntimeError("No Gemini model available")
+
+
+
+
+PLATFORM_NAMES = {"instagram": "Instagram", "youtube": "YouTube", "facebook": "Facebook", "tiktok": "TikTok"}
+
+
+def _comment_line(alias: str, comment: Comment) -> str:
+    text = comment.text[:MAX_CHARS_PER_COMMENT]
+    extra = f", {comment.replies} replies" if comment.replies else ""
+    return f"[{alias}] {comment.likes} likes{extra}: {text}"
+
+
+def build_prompt(
+    post: dict,
+    stats: dict,
+    lines: list[str],
+    reply_aliases: list[str],
+    language: str,
+    brand_context: str,
+) -> str:
+    targets = ", ".join(reply_aliases) or "none"
+    context = brand_context.strip() or "not given"
+    title = post.get("title") or "not given"
+    return f"""You analyse the comments on one social media post for its creator or brand. Be specific and practical.
+
+Platform: {PLATFORM_NAMES.get(post['platform'], 'social media')}
+Post title or text: {title}
+About the creator or brand: {context}
+Stats (computed from all {stats['commentCount']} comments; do not recalculate): {json.dumps(stats)}
+
+Rules:
+- Base every point only on the comments below. Do not invent facts.
+- Comment IDs are in square brackets. Keep them exactly as given.
+- For every theme, list in commentIds the IDs of ALL comments below that mention it, and in
+  exampleIds the 1-3 comments where it is the MAIN point, clearest first. In phrases, give for
+  each example ID the exact words (3-15 words, copied character for character) that show it.
+- audienceQuestions: what people ask, at most 8, most asked first. Merge questions that mean the
+  same. contentIdea: a concrete post or video idea that answers it.
+- productRequests: products, features, sizes, colours, collaborations or follow-up content people
+  ask for or say they want. At most 6.
+- purchaseIntentIds: IDs of comments that show they want to buy or try something (price, where to
+  buy, link, availability, shipping, "need this").
+- topComplaints and topPraise: at most 6 each, most frequent first. Merge near-duplicates.
+- positiveIds and negativeIds: IDs of clearly positive and clearly negative comments. Leave neutral
+  ones and plain questions out of both.
+- sentiment: the overall mood of the comments.
+- summary: 2-3 sentences on what the audience thinks and wants.
+- replyDrafts: write one reply for each of these comment IDs: {targets}. Replies are friendly, short
+  (1-3 sentences), answer only what the post or the comments make clear, never make up facts,
+  prices or dates, and never name the commenter.
+- Write all text in {language}.
+
+Comments ({len(lines)} shown, most liked first):
+{chr(10).join(lines)}
+"""
+
+
+def _clean_ids(ids: list[str], known: dict[str, Comment]) -> list[str]:
+    seen: list[str] = []
+    for alias in ids:
+        alias = alias.strip().strip("[]")
+        if alias in known and alias not in seen:
+            seen.append(alias)
+    return seen
+
+
+def _excerpt(text: str, phrase: str | None) -> str:
+    """Up to MAX_QUOTE_CHARS of the comment, centred on the phrase if it really is in the comment."""
+    if len(text) <= MAX_QUOTE_CHARS:
+        return text
+    start = 0
+    if phrase:
+        found = text.lower().find(" ".join(phrase.split()).lower())
+        if found > 0:
+            start = max(0, found - QUOTE_LEAD_CHARS)
+            space = text.find(" ", start)
+            if start > 0 and 0 <= space < found:
+                start = space + 1
+    end = start + MAX_QUOTE_CHARS
+    excerpt = text[start:end].rstrip()
+    if end < len(text):
+        cut = excerpt.rfind(" ")
+        excerpt = (excerpt[:cut] if cut > MAX_QUOTE_CHARS // 2 else excerpt) + "…"
+    return ("…" if start > 0 else "") + excerpt
+
+
+def _quote(comment: Comment, phrase: str | None = None) -> dict:
+    return {"commentId": comment.comment_id, "likes": comment.likes, "quote": _excerpt(comment.text, phrase)}
+
+
+def _phrase_in(comment: Comment, phrase: str) -> bool:
+    words = " ".join(phrase.split()).lower()
+    return bool(words) and words in comment.text.lower()
+
+
+class AnalysisError(Exception):
+    pass
+
+
+class _Picker:
+    """Turns the model's comment IDs into real quotes; anything it made up is dropped."""
+
+    def __init__(self, known: dict[str, Comment], positive: set[str], negative: set[str]):
+        self.known, self.positive, self.negative = known, positive, negative
+
+    def examples(self, item: Theme | AudienceQuestion, side: str | None = None) -> list[dict]:
+        phrases = {p.commentId.strip().strip("[]"): p.phrase for p in item.phrases}
+        verified = [a for a, phrase in phrases.items() if a in self.known and _phrase_in(self.known[a], phrase)]
+        ordered = _clean_ids(verified + item.exampleIds + list(phrases) + item.commentIds, self.known)
+        # A complaint example should not be a comment the model called positive, and the other way round.
+        wrong_side = self.positive if side == "negative" else self.negative if side == "positive" else set()
+        good = [a for a in ordered if a not in wrong_side]
+        return [_quote(self.known[a], phrases.get(a)) for a in good[:MAX_EXAMPLES]]
+
+    def themes(self, items: list, label: str, extra: str, side: str | None = None) -> list[dict]:
+        result = []
+        for item in items:
+            ids = _clean_ids(item.commentIds + item.exampleIds, self.known)
+            examples = self.examples(item, side)
+            if not ids or not examples:  # nothing real behind it: drop
+                continue
+            is_question = isinstance(item, AudienceQuestion)
+            result.append({
+                label: (item.question if is_question else item.theme).strip(),
+                extra: (item.contentIdea if is_question else item.description).strip(),
+                "mentions": len(ids),
+                "examples": examples,
+            })
+        return sorted(result, key=lambda t: t["mentions"], reverse=True)
+
+
+def parse_analysis(raw: str) -> LlmAnalysis:
+    try:
+        return LlmAnalysis.model_validate_json(raw)
+    except ValidationError as error:
+        raise AnalysisError(f"LLM returned invalid JSON: {error.error_count()} errors") from error
+
+
+def analyze_post(
+    comments: list[Comment],
+    llm: LlmClient,
+    *,
+    language: str = "English",
+    reply_drafts: int = 3,
+    brand_context: str = "",
+) -> dict:
+    """Build the full report for one post. Raises AnalysisError when it can't (never charged)."""
+    spam = find_spam(comments)
+    stats = compute_stats(comments, spam)
+    sample = sample_comments(comments, spam)
+    if len(sample) < MIN_USABLE_COMMENTS:
+        raise AnalysisError(f"only {len(sample)} usable comments (at least {MIN_USABLE_COMMENTS} needed)")
+
+    # Short IDs (c1, c2...) in the prompt: cheaper than 19-digit platform IDs and hard to mistype.
+    known = {f"c{n}": c for n, c in enumerate(sample, 1)}
+    alias_of = {id(c): a for a, c in known.items()}
+    targets = pick_reply_targets(sample, reply_drafts)
+    first = comments[0]
+    post = {
+        "platform": first.platform,
+        "url": next((c.post_url for c in comments if c.post_url), ""),
+        "title": next((c.post_title for c in comments if c.post_title), ""),
+    }
+    prompt = build_prompt(
+        post, stats, [_comment_line(a, c) for a, c in known.items()],
+        [alias_of[id(c)] for c in targets], language, brand_context,
+    )
+
+    last_error: Exception | None = None
+    for _ in range(2):
+        try:
+            raw = llm.generate_json(prompt)
+        except Exception as error:  # API or network failure: skip this post, don't crash the run
+            raise AnalysisError(f"LLM request failed: {error}") from error
+        try:
+            analysis = parse_analysis(raw)
+            break
+        except AnalysisError as error:
+            last_error = error
+    else:
+        raise AnalysisError(str(last_error))
+
+    negative = set(_clean_ids(analysis.negativeIds, known))
+    positive = set(_clean_ids(analysis.positiveIds, known)) - negative
+    picker = _Picker(known, positive, negative)
+    analysed = len(sample)
+
+    def share(count: int) -> float:
+        return round(count / analysed, 3)
+
+    intent_ids = _clean_ids(analysis.purchaseIntentIds, known)
+    target_aliases = {alias_of[id(c)] for c in targets}
+    replies: list[dict] = []
+    for draft in analysis.replyDrafts:
+        alias = draft.commentId.strip().strip("[]")
+        if alias in target_aliases and draft.reply.strip() and alias not in {r["_alias"] for r in replies}:
+            replies.append({"_alias": alias, **_quote(known[alias]), "draftReply": draft.reply.strip()})
+    for reply in replies:
+        del reply["_alias"]
+
+    return {
+        "postKey": first.post_key,
+        "platform": first.platform,
+        "postUrl": post["url"],
+        "postTitle": post["title"] or None,
+        **stats,
+        "commentsAnalysed": analysed,
+        "summary": analysis.summary.strip(),
+        "sentiment": analysis.sentiment,
+        "sentimentBreakdown": {
+            "positive": share(len(positive)),
+            "neutral": share(analysed - len(positive) - len(negative)),
+            "negative": share(len(negative)),
+        },
+        "audienceQuestions": picker.themes(analysis.audienceQuestions, "question", "contentIdea"),
+        "productRequests": picker.themes(analysis.productRequests, "request", "description"),
+        "purchaseIntent": {
+            "mentions": len(intent_ids),
+            "share": share(len(intent_ids)),
+            "examples": [_quote(known[a]) for a in intent_ids[:MAX_EXAMPLES]],
+        },
+        "topComplaints": picker.themes(analysis.topComplaints, "theme", "description", "negative"),
+        "topPraise": picker.themes(analysis.topPraise, "theme", "description", "positive"),
+        "mostLikedComments": [_quote(c) for c in most_liked(comments, spam)],
+        "replyDrafts": replies,
+    }
+
+
+def _pct(value: float) -> str:
+    return f"{round(value * 100)}%"
+
+
+def to_markdown(report: dict) -> str:
+    """A readable version of one report for the key-value store."""
+    name = PLATFORM_NAMES.get(report["platform"], "Post")
+    title = report.get("postTitle") or report.get("postUrl") or "Post"
+    sentiment = report["sentimentBreakdown"]
+    lines = [f"# {name}: {title}", ""]
+    if report.get("postUrl"):
+        lines += [report["postUrl"], ""]
+    lines.append(
+        f"**{report['commentCount']} comments** ({report['commentsAnalysed']} analysed) · "
+        f"sentiment: {report['sentiment']} ({_pct(sentiment['positive'])} positive, "
+        f"{_pct(sentiment['negative'])} negative) · spam/bots: {_pct(report['spamShare'])} · "
+        f"questions: {_pct(report['questionShare'])}"
+    )
+    lines += ["", report["summary"], ""]
+    if report["audienceQuestions"]:
+        lines.append("## What the audience is asking")
+        for q in report["audienceQuestions"]:
+            lines.append(f"- **{q['question']}** ({q['mentions']} comments). Content idea: {q['contentIdea']}")
+        lines.append("")
+    if report["productRequests"]:
+        lines.append("## What they want")
+        lines += [f"- **{r['request']}** ({r['mentions']} comments): {r['description']}" for r in report["productRequests"]]
+        lines.append("")
+    if report["purchaseIntent"]["mentions"]:
+        lines.append(f"**Purchase intent:** {report['purchaseIntent']['mentions']} comments "
+                     f"({_pct(report['purchaseIntent']['share'])} of analysed)")
+        lines.append("")
+    for heading, key in (("Top complaints", "topComplaints"), ("What they love", "topPraise")):
+        if report[key]:
+            lines.append(f"## {heading}")
+            for t in report[key]:
+                lines.append(f"- **{t['theme']}** ({t['mentions']} comments): {t['description']}")
+                lines.append(f"  > {t['examples'][0]['quote']}")
+            lines.append("")
+    if report["mostLikedComments"]:
+        lines.append("## Most-liked comments")
+        lines += [f"- ({c['likes']} likes) {c['quote']}" for c in report["mostLikedComments"]]
+        lines.append("")
+    if report["replyDrafts"]:
+        lines.append("## Draft replies to unanswered questions")
+        for draft in report["replyDrafts"]:
+            lines += [f"> {draft['quote']}", "", draft["draftReply"], ""]
+    return "\n".join(lines).rstrip() + "\n"

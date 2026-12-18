@@ -1,0 +1,118 @@
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from src.analyzer import AnalysisError, analyze_post, build_prompt, to_markdown
+from src.normalize import Comment
+
+BASE = datetime(2026, 12, 1, tzinfo=timezone.utc)
+TEXTS = [
+    ("Where can I buy this jacket? Need it", 50, 0),      # c1 most liked
+    ("The sound quality was really bad in this one", 30, 2),
+    ("Love the editing style, so clean", 20, 1),
+    ("Please do a part 2 about the winter collection", 15, 0),
+    ("Does it come in black?", 10, 0),
+    ("Too expensive for what it is honestly", 8, 0),
+    ("Amazing content as always", 5, 0),
+    ("What camera do you use?", 4, 0),
+    ("first", 0, 0),
+    ("This is great", 0, 0),
+    ("Check my profile for giveaways", 100, 0),            # spam, never analysed
+]
+
+
+def make_comments():
+    return [
+        Comment(f"id{i}", "post", "https://instagram.com/p/X", "", "instagram", text, likes, replies,
+                BASE + timedelta(days=i), False, False)
+        for i, (text, likes, replies) in enumerate(TEXTS)
+    ]
+
+
+ANSWER = {
+    "summary": "People love the style but want buying info.",
+    "sentiment": "mixed",
+    "positiveIds": ["c3", "c7", "c10"],
+    "negativeIds": ["c2", "c6"],
+    "audienceQuestions": [
+        {"question": "Where to buy", "contentIdea": "Shopping links video", "commentIds": ["c1", "c5", "c99"],
+         "exampleIds": ["c1"], "phrases": [{"commentId": "c1", "phrase": "Where can I buy this jacket"}]},
+        {"question": "Invented", "contentIdea": "x", "commentIds": ["c404"], "exampleIds": [], "phrases": []},
+    ],
+    "productRequests": [{"theme": "Part 2", "description": "Winter collection follow-up", "commentIds": ["c4"]}],
+    "purchaseIntentIds": ["c1", "c5", "zzz"],
+    "topComplaints": [
+        {"theme": "Sound", "description": "Bad audio", "commentIds": ["c2", "c3"], "exampleIds": ["c3", "c2"]},
+    ],
+    "topPraise": [{"theme": "Editing", "description": "Clean edits", "commentIds": ["c3", "c7"]}],
+    "replyDrafts": [
+        {"commentId": "c1", "reply": "Link is in the description!"},
+        {"commentId": "c3", "reply": "Not a target"},
+        {"commentId": "[c5]", "reply": "Yes, black is coming soon."},
+    ],
+}
+
+
+class FakeLlm:
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.prompts = []
+
+    def generate_json(self, prompt):
+        self.prompts.append(prompt)
+        return self.answers.pop(0)
+
+
+def test_report_uses_only_real_comments():
+    llm = FakeLlm([json.dumps(ANSWER)])
+    report = analyze_post(make_comments(), llm, reply_drafts=3)
+    assert report["commentCount"] == 11 and report["spamCount"] == 1 and report["commentsAnalysed"] == 10
+    assert "giveaways" not in llm.prompts[0]
+
+    questions = report["audienceQuestions"]
+    assert [q["question"] for q in questions] == ["Where to buy"]  # invented theme dropped
+    assert questions[0]["mentions"] == 2  # c99 does not exist
+    assert questions[0]["examples"][0] == {"commentId": "id0", "likes": 50, "quote": TEXTS[0][0]}
+
+    # A comment the model called positive is not used as a complaint example.
+    assert [e["commentId"] for e in report["topComplaints"][0]["examples"]] == ["id1"]
+    assert report["purchaseIntent"]["mentions"] == 2
+    assert report["sentimentBreakdown"] == {"positive": 0.3, "neutral": 0.5, "negative": 0.2}
+    assert [c["commentId"] for c in report["mostLikedComments"]] == ["id0", "id1", "id2", "id3", "id4"]
+    assert [(d["commentId"], d["draftReply"]) for d in report["replyDrafts"]] == [
+        ("id0", "Link is in the description!"), ("id4", "Yes, black is coming soon.")]
+    assert report["productRequests"][0]["request"] == "Part 2"
+
+    markdown = to_markdown(report)
+    assert markdown.startswith("# Instagram: https://instagram.com/p/X")
+    assert "Shopping links video" in markdown
+
+
+def test_retries_once_on_bad_json_then_fails():
+    llm = FakeLlm(["nope", "still nope"])
+    with pytest.raises(AnalysisError):
+        analyze_post(make_comments(), llm)
+    assert len(llm.prompts) == 2
+
+
+def test_thin_post_is_not_analysed():
+    llm = FakeLlm([])
+    with pytest.raises(AnalysisError, match="usable comments"):
+        analyze_post(make_comments()[:5], llm)
+    assert llm.prompts == []
+
+
+def test_llm_failure_becomes_analysis_error():
+    class Broken:
+        def generate_json(self, prompt):
+            raise RuntimeError("down")
+
+    with pytest.raises(AnalysisError, match="down"):
+        analyze_post(make_comments(), Broken())
+
+
+def test_prompt_lists_reply_targets_and_language():
+    prompt = build_prompt({"platform": "youtube", "title": "T"}, {"commentCount": 1}, ["[c1] 3 likes: hi?"],
+                          ["c1"], "German", "")
+    assert "YouTube" in prompt and "German" in prompt and "these comment IDs: c1" in prompt
