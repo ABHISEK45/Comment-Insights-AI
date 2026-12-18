@@ -1,0 +1,157 @@
+# Comment Insights AI: plan
+
+## Problem
+Apify's comment scrapers are some of its most used tools (Instagram comments ~11k monthly
+users, TikTok ~7.7k, Facebook ~6.2k, YouTube ~4.4k). They all return a raw list of
+comments. Creators, brands and agencies still have to read hundreds of comments to find
+out what their audience is asking for. This Actor turns them into one report per post.
+
+Second tool after Review Insights AI. Same structure, same rules, most of the code reused
+(Gemini client with fallbacks, quote checking, sampling, free-plan limit, own key).
+
+## What the tool does
+For each post or video, one report:
+
+- **Stats computed in code**: comments analysed, total comments found, replies share,
+  most-liked comments, spam/bot share, question share, date range of comments
+- **Summary and overall sentiment**, plus a positive / neutral / negative breakdown
+  (the model labels comment IDs, the shares are counted in code)
+- **What the audience is asking**: recurring questions, turned into content ideas
+- **What they want**: product or feature requests and purchase intent ("where can I buy",
+  "link?", "price?"), each with how many comments mention it
+- **Top complaints and top praise**, each with mention counts and real quotes
+- **Most-liked comments** (text and like count only)
+- **Draft replies** to the most-liked questions that have no replies yet
+- A readable Markdown report of all posts in the key-value store (`REPORT`)
+
+## Inputs
+| Field | Type | Notes |
+|---|---|---|
+| `postUrls` | string list | Instagram, YouTube, Facebook or TikTok post/video links, mixed platforms allowed. Short links expanded. |
+| `commentsPerPost` | integer, default 200, 20-1000 | How many comments the scraper fetches per post (newest or top, see below). |
+| `datasetId` | resourcePicker, dataset, `READ` | Dataset of an earlier run of any comments scraper. |
+| `comments` | JSON array | Pasted comments. Used only when no link and no dataset are given (demo prefill lives here). |
+| `brandContext` | text, optional | One sentence about the creator/brand, improves reply drafts and content ideas. |
+| `geminiApiKey` | secret text, optional | User's own Gemini key. Removes the free-plan limit. |
+| `reportLanguage` | text, default English | |
+| `replyDrafts` | integer, default 3, 0-10 | |
+| `maxCommentsPerPost` | integer, default 300, 20-1000 | Comments sent to the model; stats always use all comments. |
+| `maxPosts` | integer, default 20, 1-200 | Posts with the most comments go first. |
+| `fieldMapping` | object, advanced | Override text / likes / date / post fields for unusual datasets. |
+
+## Scrapers per platform and their fields
+Each is called with `Actor.call(..., max_total_charge_usd=cap)` where the cap is
+`price per comment x commentsPerPost x posts + start fee`, so the scraper can never cost
+more than the user asked for. Prices below are the FREE-tier prices (paid tiers are lower).
+
+| Platform | Scraper | Input we send | Price per comment |
+|---|---|---|---|
+| Instagram | `apify/instagram-comment-scraper` | `directUrls`, `resultsLimit`, `includeNestedComments: false` | $0.0026 |
+| YouTube | `streamers/youtube-comments-scraper` | `startUrls: [{url}]`, `maxComments`, `sortCommentsBy: TOP_COMMENTS` | $0.0020 |
+| Facebook | `apify/facebook-comments-scraper` | `startUrls: [{url}]`, `resultsLimit`, `viewOption: RANKED_UNFILTERED` | $0.0025 + $0.001 start |
+| TikTok | `clockworks/tiktok-comments-scraper` (official Apify, 4.8★) | `postURLs`, `commentsPerPost`, `maxRepliesPerComment: 0` | $0.00125 |
+
+Field names we read (output of each scraper):
+
+| Meaning | Instagram | YouTube | Facebook | TikTok |
+|---|---|---|---|---|
+| Comment ID | `id` | `cid` | `commentId` / `id` | `cid` |
+| Text | `text` | `comment` | `text` | `text` |
+| Likes | `likesCount` | `voteCount` | `likesCount` (string!) | `diggCount` |
+| Replies count | `repliesCount` | `replyCount` | `commentsCount` | `replyCommentTotal` |
+| Date | `timestamp` (ISO) | `publishedTimeText` ("3 days ago", parsed relative to run time) | `date` (ISO) | `createTimeISO` |
+| Post key | `postUrl` | `videoId` / `pageUrl` | `facebookUrl` | `videoWebUrl` / `submittedVideoUrl` |
+| Post title | none | `title` | `postTitle` / `postDescription` | none |
+| Is a reply | `parentCommentUrl` | `replyToCid` / `type == "reply"` | `replyToCommentId` / `threadingDepth > 0` | `repliesToId` |
+| Creator signal | none | `authorIsChannelOwner`, `hasCreatorHeart` | none | `likedByAuthor`, `pinnedByAuthor` |
+| Error rows | `error`, `requestErrorMessages` | | | |
+
+Personal data we never read or output: `ownerUsername`, `owner`, `author`, `name`,
+`profileName`, `profileUrl`, `profileId`, `uniqueId`, `uid`, avatars, `mentions`.
+@handles inside comment text are replaced with `@user` before the text is sent to the
+model or quoted. The scrapers do still fetch usernames (they always do); we drop them as
+soon as we read the dataset.
+
+Short links expanded before calling the scraper: `youtu.be/ID` and `youtube.com/shorts/ID`
+(rewritten without a request), `vm.tiktok.com`, `vt.tiktok.com`, `tiktok.com/t/`,
+`fb.watch`, `facebook.com/share/...`, `instagr.am` (followed by redirect, no page fetched).
+Links from other sites fail with a clear message.
+
+Limited permissions: the Actor runs with limited permissions. `Actor.call` of public
+Store Actors works there, and the dataset picker declares `READ`.
+
+## Rules (same as Review Insights)
+- Every number comes from code: counts, shares, likes, mention counts, sentiment shares.
+- Quotes are copied from real comments, matched by comment ID. IDs the model invents are
+  dropped, and a theme with no real comment behind it is dropped.
+- Spam/bot share is computed in code with simple signals: links, "check my profile / DM
+  me / follow back", crypto or WhatsApp promos, phone numbers, the same text posted 3+
+  times. Spam comments are excluded from the analysis but counted.
+- Large posts are sampled: the 50 most-liked comments always go in, then the newest, up to
+  `maxCommentsPerPost`. Stats use every comment.
+- Unanswered question = a comment with a question in it (`?` or a question word) and zero
+  replies. Reply drafts go to the most-liked of those.
+- A report is charged only when it is produced. A post the model can't analyse is skipped,
+  logged and not charged.
+- Free-plan Apify users: up to 3 reports per run unless they add their own Gemini key.
+
+## Gemini
+`google-genai`, JSON output with a Pydantic schema, low thinking, temperature 0.2,
+90-second request timeout. Model chain: `gemini-3.6-flash` -> `gemini-3.8-flash` ->
+`gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`. A model whose daily quota is used up
+is skipped for the rest of the run; a timeout moves straight to the next model; busy
+(429/5xx) gets one short retry. All of this is the Review Insights client, reused.
+
+## Output
+- Dataset: one item per post (`platform`, `postUrl`, `postTitle`, stats, `summary`,
+  `sentiment`, `sentimentBreakdown`, `audienceQuestions`, `contentIdeas`,
+  `productRequests`, `purchaseIntent`, `topComplaints`, `topPraise`, `mostLikedComments`,
+  `spamShare`, `replyDrafts`)
+- Dataset view "Overview": post, platform, comments, sentiment, summary, top questions,
+  spam share
+- Key-value store `REPORT`: Markdown version of all reports
+- Output schema linking both
+
+## Pricing (pay per event)
+- `post-report`: **$0.15** per post analysed (up to 1,000 comments)
+- `apify-actor-start`: $0.00005 per run (the small start fee)
+
+Cost per report, our side (300 comments of ~40 tokens each, prompt ~1.5k tokens,
+answer ~3k tokens including thinking):
+
+| Model | Input ~14k tokens | Output ~3k tokens | Total |
+|---|---|---|---|
+| Gemini 3.6 Flash ($1.50 / $7.50 per 1M) | $0.021 | $0.023 | **~$0.044** |
+| Gemini 3.5 Flash Lite ($0.30 / $2.50 per 1M) | $0.004 | $0.008 | **~$0.012** |
+
+So margin is about $0.10 per report on the main model, more on the free Gemini tier or
+the Lite fallbacks. Apify keeps 20% of the $0.15, leaving ~$0.12 before Gemini cost.
+
+Scraper cost is billed to the user's own Apify account, on top of our $0.15, when they
+paste links. For 200 comments per post (free tier): Instagram ~$0.52, Facebook ~$0.50,
+YouTube ~$0.40, TikTok ~$0.25. The README says this plainly, and the dataset route
+(they already scraped) costs only the $0.15.
+
+## Stack and layout
+Python 3.12, Apify SDK 4.3, google-genai 3.9, Pydantic 2, pytest. Same layout as Review
+Insights: `src/main.py` (input, scraping, charging), `src/sources.py` (platform detection,
+link expansion, scraper inputs), `src/normalize.py` (fields above), `src/stats.py`
+(numbers, spam, sampling, reply targets), `src/analyzer.py` (Gemini client, prompt,
+quote checks, report), `tests/`.
+
+## Build steps
+1. Skeleton copied from Review Insights, normalizer for the 4 scrapers + tests
+2. Stats, spam detection, sampling, unanswered questions + tests
+3. Prompt, LLM schema, quote checks, report assembly, Markdown + tests
+4. Links: platform detection, short links, scraper calls with cost caps + tests
+5. Input/output/dataset schemas, pay-per-event, README as the store page
+6. Live test on Apify with one real post per platform and one dataset, then publish
+   (after your OK)
+
+## Open questions
+- Instagram's scraper gives free-plan Apify users only 15 comments per post. Fine to
+  just say so in the README?
+- TikTok: `clockworks/tiktok-comments-scraper` (official, $0.00125/comment) or
+  `apidojo/tiktok-comments-scraper` (community, 4x cheaper at $0.0003, fewer users)?
+  Plan uses clockworks.
+- Default 200 comments per post keeps scraper cost under ~$0.55. Lower to 100?
