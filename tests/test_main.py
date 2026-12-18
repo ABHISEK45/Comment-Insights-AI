@@ -49,7 +49,7 @@ def test_actor_charges_only_real_reports(tmp_path, monkeypatch):
     assert "secret_user" not in json.dumps(items)
     charges = [c for c in read_items(tmp_path / "datasets" / "charging-log") if c["event_name"] == "post-report"]
     assert sum(c["charged_count"] for c in charges) == 1
-    assert (kvs / "REPORT").read_text().startswith("# Instagram:")
+    assert (kvs / "REPORT").read_text().startswith("# Instagram post")
 
 
 def test_thin_post_note():

@@ -94,3 +94,11 @@ def test_default_model_chain(monkeypatch):
     monkeypatch.delenv("GEMINI_FALLBACK_MODELS", raising=False)
     assert GeminiClient().models == [
         "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+
+
+def test_timed_out_model_is_skipped_for_rest_of_run(monkeypatch):
+    timeout = errors.ServerError(504, {"error": {"code": 504, "message": "deadline", "status": "DEADLINE_EXCEEDED"}})
+    client, calls = make_client(monkeypatch, [timeout, "first", "second"])
+    assert client.generate_json("p") == "first"
+    assert client.generate_json("p") == "second"
+    assert calls == ["main-model", "backup-model", "backup-model"]

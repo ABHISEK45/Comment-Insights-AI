@@ -146,8 +146,9 @@ class GeminiClient:
                         break
                     if code not in RETRYABLE_CODES:
                         raise
-                    if code == 504:  # a timeout already cost 90 seconds; don't wait for another
-                        self.log(f"{model} timed out, trying the next model")
+                    if code == 504:  # a timeout already cost 90 seconds: skip this model for the rest of the run
+                        self.used_up.add(model)
+                        self.log(f"{model} timed out, using the next model for the rest of the run")
                         break
                     self.log(f"{model} busy ({code}), attempt {attempt + 1}")
                     if attempt < len(self.delays):
@@ -384,6 +385,10 @@ def analyze_post(
     }
 
 
+def _count(number: int, word: str = "comment") -> str:
+    return f"{number} {word}" + ("" if number == 1 else "s")
+
+
 def _pct(value: float) -> str:
     return f"{round(value * 100)}%"
 
@@ -391,13 +396,13 @@ def _pct(value: float) -> str:
 def to_markdown(report: dict) -> str:
     """A readable version of one report for the key-value store."""
     name = PLATFORM_NAMES.get(report["platform"], "Post")
-    title = report.get("postTitle") or report.get("postUrl") or "Post"
+    title = report.get("postTitle")
     sentiment = report["sentimentBreakdown"]
-    lines = [f"# {name}: {title}", ""]
+    lines = [f"# {name}: {title}" if title else f"# {name} post", ""]
     if report.get("postUrl"):
         lines += [report["postUrl"], ""]
     lines.append(
-        f"**{report['commentCount']} comments** ({report['commentsAnalysed']} analysed) · "
+        f"**{_count(report['commentCount'])}** ({report['commentsAnalysed']} analysed) · "
         f"sentiment: {report['sentiment']} ({_pct(sentiment['positive'])} positive, "
         f"{_pct(sentiment['negative'])} negative) · spam/bots: {_pct(report['spamShare'])} · "
         f"questions: {_pct(report['questionShare'])}"
@@ -406,21 +411,21 @@ def to_markdown(report: dict) -> str:
     if report["audienceQuestions"]:
         lines.append("## What the audience is asking")
         for q in report["audienceQuestions"]:
-            lines.append(f"- **{q['question']}** ({q['mentions']} comments). Content idea: {q['contentIdea']}")
+            lines.append(f"- **{q['question']}** ({_count(q['mentions'])}). Content idea: {q['contentIdea']}")
         lines.append("")
     if report["productRequests"]:
         lines.append("## What they want")
-        lines += [f"- **{r['request']}** ({r['mentions']} comments): {r['description']}" for r in report["productRequests"]]
+        lines += [f"- **{r['request']}** ({_count(r['mentions'])}): {r['description']}" for r in report["productRequests"]]
         lines.append("")
     if report["purchaseIntent"]["mentions"]:
-        lines.append(f"**Purchase intent:** {report['purchaseIntent']['mentions']} comments "
+        lines.append(f"**Purchase intent:** {_count(report['purchaseIntent']['mentions'])} "
                      f"({_pct(report['purchaseIntent']['share'])} of analysed)")
         lines.append("")
     for heading, key in (("Top complaints", "topComplaints"), ("What they love", "topPraise")):
         if report[key]:
             lines.append(f"## {heading}")
             for t in report[key]:
-                lines.append(f"- **{t['theme']}** ({t['mentions']} comments): {t['description']}")
+                lines.append(f"- **{t['theme']}** ({_count(t['mentions'])}): {t['description']}")
                 lines.append(f"  > {t['examples'][0]['quote']}")
             lines.append("")
     if report["mostLikedComments"]:

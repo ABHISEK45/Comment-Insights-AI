@@ -85,7 +85,8 @@ def test_report_uses_only_real_comments():
     assert report["productRequests"][0]["request"] == "Part 2"
 
     markdown = to_markdown(report)
-    assert markdown.startswith("# Instagram: https://instagram.com/p/X")
+    assert markdown.startswith("# Instagram post\n\nhttps://instagram.com/p/X")
+    assert "(2 comments). Content idea" in markdown and "(1 comment)" in markdown
     assert "Shopping links video" in markdown
 
 
