@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+from decimal import Decimal
 
 from apify import Actor
 
@@ -25,14 +27,25 @@ async def read_dataset(dataset_id: str, records: list[dict]) -> None:
         records.append(dict(item))
 
 
+def minimum_charge(error: Exception) -> Decimal | None:
+    """Some scrapers refuse a cost cap below their own minimum and say which: use that one."""
+    match = re.search(r"allowed minimum of \$([\d.]+)", str(error))
+    return Decimal(match.group(1)) if match else None
+
+
 async def scrape_platform(platform: str, urls: list[str], per_post: int) -> list[dict]:
     scraper = SCRAPERS[platform]
+    run_input = scraper_input(platform, urls, per_post)
+    cap = cost_cap(platform, len(urls), per_post)
     try:
-        run = await Actor.call(
-            scraper.actor_id,
-            scraper_input(platform, urls, per_post),
-            max_total_charge_usd=cost_cap(platform, len(urls), per_post),
-        )
+        try:
+            run = await Actor.call(scraper.actor_id, run_input, max_total_charge_usd=cap)
+        except Exception as error:  # noqa: BLE001
+            minimum = minimum_charge(error)
+            if minimum is None or minimum <= cap:
+                raise
+            # The scraper still stops at the comments asked for; the cap is only a safety limit.
+            run = await Actor.call(scraper.actor_id, run_input, max_total_charge_usd=minimum)
     except Exception as error:  # noqa: BLE001 - shown to the user
         raise InputError(f"Could not fetch {PLATFORM_NAMES[platform]} comments: {error}") from error
     if run is None:
@@ -86,9 +99,15 @@ async def scrape_links(actor_input: dict, max_posts: int, notes: list[str]) -> l
 
 async def load_records(actor_input: dict, max_posts: int, notes: list[str]) -> tuple[list[dict], int]:
     """All records, and how many of them (at the start) came from post links."""
-    records = await scrape_links(actor_input, max_posts, notes)
-    scraped = len(records)
     dataset_id = (actor_input.get("datasetId") or "").strip()
+    try:
+        records = await scrape_links(actor_input, max_posts, notes)
+    except InputError as error:
+        if not dataset_id:
+            raise
+        records = []  # the dataset can still be analysed; the problem is in the notes
+        notes.append(str(error))
+    scraped = len(records)
     if dataset_id:
         await read_dataset(dataset_id, records)
     # Pasted comments (the demo prefill included) are used only when no other source was given.

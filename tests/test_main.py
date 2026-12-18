@@ -84,3 +84,38 @@ def test_free_plan_limit():
     assert free_plan_limit({}, is_paying=False) == FREE_PLAN_MAX_REPORTS
     assert free_plan_limit({}, is_paying=True) is None
     assert free_plan_limit({"geminiApiKey": "k"}, is_paying=False) is None
+
+
+def test_minimum_charge_from_scraper_error():
+    from decimal import Decimal
+
+    from src.main import minimum_charge
+
+    error = RuntimeError("POST /v2/acts/x/runs: Maximum cost per run is less than the allowed minimum of $0.50")
+    assert minimum_charge(error) == Decimal("0.50")
+    assert minimum_charge(RuntimeError("other")) is None
+
+
+def test_scraper_retries_with_its_minimum_cap(monkeypatch):
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    import src.main as main
+
+    caps = []
+
+    async def fake_call(actor_id, run_input, max_total_charge_usd):
+        caps.append(max_total_charge_usd)
+        if max_total_charge_usd < Decimal("0.5"):
+            raise RuntimeError("Maximum cost per run is less than the allowed minimum of $0.50")
+        return SimpleNamespace(status="SUCCEEDED", default_dataset_id="d1")
+
+    async def fake_read(dataset_id, records):
+        records.append({"cid": "1", "comment": "hi", "videoId": "abc"})
+
+    monkeypatch.setattr(main, "read_dataset", fake_read)
+    monkeypatch.setattr(main, "Actor", SimpleNamespace(
+        call=fake_call, log=SimpleNamespace(info=lambda m: None, warning=lambda m: None)))
+    records = asyncio.run(main.scrape_platform("youtube", ["https://www.youtube.com/watch?v=abc"], 100))
+    assert len(records) == 1
+    assert caps == [Decimal("0.21"), Decimal("0.50")]
