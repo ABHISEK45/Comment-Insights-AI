@@ -102,6 +102,6 @@ pip install -r requirements.txt pytest
 pytest
 ```
 
-The Actor needs `GEMINI_API_KEY`, set as a secret environment variable in the Apify Console. Optional: `GEMINI_MODEL` (default `gemini-3.6-flash`) and `GEMINI_FALLBACK_MODELS` (comma separated, default `gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`), tried in order when a model is busy, timed out or out of daily quota.
+The Actor needs `GEMINI_API_KEY`, set as a secret environment variable in the Apify Console. Optional: `GEMINI_MODEL` (default `gemini-3.8-flash`) and `GEMINI_FALLBACK_MODELS` (comma separated, default `gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`), tried in order when a model is busy, timed out or out of daily quota.
 
 Code layout: `src/sources.py` checks links and builds each scraper's input and cost cap, `src/normalize.py` maps scraper fields to one comment shape, `src/stats.py` computes the numbers, spam and sample, `src/analyzer.py` builds the prompt, checks the AI answer and assembles the report, `src/main.py` is the Actor entry point. See `PLAN.md` for the design.

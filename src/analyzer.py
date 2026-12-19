@@ -68,8 +68,9 @@ class LlmClient(Protocol):
 
 RETRYABLE_CODES = (429, 500, 502, 503, 504)
 # Free tier per day: the Flash models allow about 20 requests each, the Flash Lite models about 500.
-DEFAULT_MODEL = "gemini-3.6-flash"
-DEFAULT_FALLBACK_MODELS = "gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+# 3.6 Flash timed out (90 s) on every live test call, so 3.8 Flash goes first.
+DEFAULT_MODEL = "gemini-3.8-flash"
+DEFAULT_FALLBACK_MODELS = "gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
 # Errors where the request is fine but this model can't serve it; the next model may.
 MODEL_UNAVAILABLE_CODES = (400, 404)
 
