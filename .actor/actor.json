@@ -1,8 +1,8 @@
 {
     "actorSpecification": 1,
     "name": "comment-insights-ai",
-    "title": "Comment Insights AI: Audience Questions, Requests & Reply Drafts",
-    "description": "Turn Instagram, YouTube, Facebook or TikTok comments into an AI report per post: what your audience asks (content ideas), what they want to buy, top complaints and praise with real quotes, sentiment, spam share and draft replies.",
+    "title": "AI Comment Analyzer for YouTube, Instagram & TikTok",
+    "description": "Analyze YouTube, Instagram, TikTok and Facebook comments with AI. Paste a post or video link and get one report: sentiment, audience questions, product requests, top complaints and praise with real quotes, spam share and draft replies. $0.15 per report plus the comments scraper's fee.",
     "version": "0.1",
     "buildTag": "latest",
     "input": "./input_schema.json",

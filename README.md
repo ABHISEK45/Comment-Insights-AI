@@ -1,10 +1,8 @@
-# Comment Insights AI: what your audience asks, wants and complains about
+**Comment Insights AI is an AI comment analyzer for YouTube, Instagram, TikTok and Facebook.** Paste a link to a post or video and get one clear report built from its comments: overall sentiment, what people keep asking (with content ideas that answer them), what they want to buy, what they love and complain about, how much of the thread is spam, and draft replies for the top questions nobody has answered yet.
 
-Paste a link to an Instagram post, YouTube video, Facebook post or TikTok video and get one clear report built from its comments. You'll see what people keep asking (with content ideas that answer them), what they want to buy, what they love and complain about, how much of the thread is spam, and draft replies for the top questions nobody has answered yet.
+It works for creators, brands, social media managers and agencies who don't have time to read 500 comments under every post. No code and no social media login needed.
 
-It works for creators, brands, social media managers and agencies who don't have time to read 500 comments under every post.
-
-## What you get for each post
+## What does the comment analyzer report?
 
 - **What the audience is asking**: the questions that come up most, each with a **content idea** that answers it
 - **What they want**: product, feature, size or colour requests and requests for follow-up content
@@ -18,7 +16,7 @@ It works for creators, brands, social media managers and agencies who don't have
 
 All numbers are calculated from the comments, not guessed by AI. Every quote is copied from a real comment. Commenter names and @handles never appear in the report.
 
-## Pricing
+## How much does comment analysis cost?
 
 What one post costs in total when you paste a link, at the default 100 comments per post:
 
@@ -35,9 +33,13 @@ The comments are fetched by Apify's own comments scraper for each platform, whic
 
 **Already scraped the comments?** Pick that dataset instead and you pay only the $0.15 per post.
 
-## How to use it
+## How to analyze YouTube, Instagram, TikTok or Facebook comments
 
-**Fastest: paste links.** Add one or more links to **Post or video links** and click **Start**. Platforms can be mixed in one run. Share links work too (`youtu.be`, `youtube.com/shorts`, `vm.tiktok.com`, `fb.watch`, `facebook.com/share`).
+1. Copy the link of the post or video.
+2. Paste it into **Post or video links**. Add more links if you like.
+3. Click **Start**. The report appears in the **Output** tab when the run finishes.
+
+Platforms can be mixed in one run. Share links work too (`youtu.be`, `youtube.com/shorts`, `vm.tiktok.com`, `fb.watch`, `facebook.com/share`).
 
 **Already have comments?** Run any comments scraper, then pick that run's dataset in **Comments dataset** and click **Start**. Comments are grouped by post automatically, so one dataset with 10 posts gives 10 reports.
 
@@ -45,7 +47,7 @@ You can also paste comments as a JSON array in **Comments**. Pasted comments are
 
 **Comments to fetch per post** is 100 by default. That's enough to see the main questions and complaints on almost any post. You can go up to 1,000. When a post has more than 300 comments, the AI reads the 50 most-liked plus the newest ones, up to 300; the counts always use every comment.
 
-### Supported data
+### Supported platforms and datasets
 
 | Platform | Links | Datasets from |
 |---|---|---|
@@ -79,6 +81,28 @@ Most other comment datasets work too if they have a text field. Use **Field mapp
   "replyDrafts": [{ "quote": "How many calories is one glass?", "draftReply": "Great question! I'll add the full nutrition info in the caption. ..." }]
 }
 ```
+
+## FAQ
+
+### Can I analyze YouTube comments with AI?
+
+Yes. Paste a YouTube video or Shorts link and the YouTube comment analyzer fetches the comments and writes the report. Live replays work too.
+
+### Does it do Instagram comment sentiment analysis?
+
+Yes, for posts and reels. You get the overall sentiment and the positive, neutral and negative split, plus the complaints and praise behind it. TikTok and Facebook comments get the same sentiment analysis.
+
+### Can I analyze comments I already scraped?
+
+Yes. Pick the dataset of an earlier comments scraper run and you pay only for the reports.
+
+### Can I use it through an API or on a schedule?
+
+Yes. Like every Apify Actor, it can be started through the Apify API, on a schedule, or from tools such as Make, Zapier and n8n. Results can be downloaded as JSON, CSV or Excel.
+
+### Can I analyze customer reviews too?
+
+For Google Maps, Trustpilot, Amazon and app store reviews, use [Review Insights AI](https://apify.com/abhisek-thakur/review-insights-ai), a review analyzer that works the same way.
 
 ## Good to know
 
