@@ -21,6 +21,13 @@ MIN_USABLE_COMMENTS = 10
 # constrained decoding too complex (400 "too many states") or very slow.
 MAX_QUESTIONS = 8
 MAX_THEMES = 6
+# Time limits in seconds. A small run must finish well inside the 5 minutes of Apify's daily test.
+AI_SECONDS_PER_POST = 150  # all models and retries together
+SMALL_POST = 100  # comments
+SMALL_POST_TIMEOUT = 40  # one request
+LARGE_POST_TIMEOUT = 90
+MIN_REQUEST_SECONDS = 10  # Gemini refuses shorter deadlines
+STATS_ONLY_NOTE = "Stats only, AI analysis unavailable, not charged"
 
 
 class ExamplePhrase(BaseModel):
@@ -63,14 +70,14 @@ class LlmAnalysis(BaseModel):
 
 
 class LlmClient(Protocol):
-    def generate_json(self, prompt: str) -> str: ...
+    def generate_json(self, prompt: str, *, timeout: float, deadline: float) -> str: ...
 
 
 RETRYABLE_CODES = (429, 500, 502, 503, 504)
 # Free tier per day: the Flash models allow about 20 requests each, the Flash Lite models about 500.
-# 3.6 Flash timed out (90 s) on every live test call, so 3.8 Flash goes first.
-DEFAULT_MODEL = "gemini-3.8-flash"
-DEFAULT_FALLBACK_MODELS = "gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+# Flash Lite goes first: it answered in seconds, while 3.8 and 3.6 Flash were often busy or timed out.
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODELS = "gemini-3.1-flash-lite,gemini-3.8-flash,gemini-3.6-flash"
 # Errors where the request is fine but this model can't serve it; the next model may.
 MODEL_UNAVAILABLE_CODES = (400, 404)
 
@@ -96,8 +103,7 @@ class GeminiClient:
             raise RuntimeError("GEMINI_API_KEY is not set")
         fallbacks = os.getenv("GEMINI_FALLBACK_MODELS", DEFAULT_FALLBACK_MODELS)
         self.models = [main_model] + [m.strip() for m in fallbacks.split(",") if m.strip() and m.strip() != main_model]
-        # Each request may take at most 90 seconds.
-        self.client = genai.Client(api_key=api_key, http_options={"timeout": 90_000})
+        self.client = genai.Client(api_key=api_key)
         # Low thinking keeps cost down; set GEMINI_THINKING=medium for harder datasets.
         self.thinking = (os.getenv("GEMINI_THINKING") or "low").upper()
         self.log = log or (lambda message: None)
@@ -105,8 +111,9 @@ class GeminiClient:
         self.used_up: set[str] = set()
         self.no_thinking: set[str] = set()  # models that rejected the thinking setting
 
-    def _call(self, model: str, prompt: str) -> str:
+    def _call(self, model: str, prompt: str, timeout: float) -> str:
         config = {
+            "http_options": {"timeout": int(timeout * 1000)},
             "response_mime_type": "application/json",
             "response_schema": LlmAnalysis,
             "temperature": 0.2,
@@ -116,49 +123,54 @@ class GeminiClient:
         response = self.client.models.generate_content(model=model, contents=prompt, config=config)
         return response.text or ""
 
-    def generate_json(self, prompt: str) -> str:
+    def generate_json(self, prompt: str, *, timeout: float, deadline: float) -> str:
+        """Try the models in order until one answers. No request runs longer than `timeout`
+        seconds or past `deadline` (a time.monotonic() value)."""
         from google.genai import errors
 
         last_error: Exception | None = None
         for model in self.models:
             if model in self.used_up:
                 continue
-            for attempt in range(len(self.delays) + 1):
+            busy = 0
+            while True:
+                left = deadline - time.monotonic()
+                if left < MIN_REQUEST_SECONDS:
+                    raise last_error or TimeoutError("the time limit for this post was reached")
                 try:
-                    return self._call(model, prompt)
+                    return self._call(model, prompt, min(timeout, left))
                 except errors.APIError as error:
-                    code = getattr(error, "code", None)
                     last_error = error
-                    if code == 429 and _daily_quota_used_up(error):
+                    code = getattr(error, "code", None)
+                except Exception as error:  # noqa: BLE001 - no answer at all: timed out on our side, or a network error
+                    last_error = error
+                    code = 504 if "Timeout" in type(error).__name__ else 503
+
+                if code == 429 and _daily_quota_used_up(last_error):
+                    self.used_up.add(model)
+                    self.log(f"{model} daily quota used up, trying the next model")
+                    break
+                if code == 400 and model not in self.no_thinking and "thinking" in str(last_error).lower():
+                    self.no_thinking.add(model)
+                    self.log(f"{model} rejected the thinking setting, retrying without it")
+                    continue
+                if code in MODEL_UNAVAILABLE_CODES and model != self.models[-1]:
+                    self.log(f"{model} can't take this request ({code}), trying the next model")
+                    break
+                if code not in RETRYABLE_CODES:
+                    raise last_error
+                if code == 504:
+                    if left >= timeout:  # it had its full time: don't wait for it again in this run
                         self.used_up.add(model)
-                        self.log(f"{model} daily quota used up, trying the next model")
-                        break
-                    if code == 400 and model not in self.no_thinking and "thinking" in str(error).lower():
-                        self.no_thinking.add(model)
-                        self.log(f"{model} rejected the thinking setting, retrying without it")
-                        try:
-                            return self._call(model, prompt)
-                        except errors.APIError as retry_error:
-                            last_error = retry_error
-                            code = getattr(retry_error, "code", None)
-                            error = retry_error
-                    if code in MODEL_UNAVAILABLE_CODES and model != self.models[-1]:
-                        self.log(f"{model} can't take this request ({code}), trying the next model")
-                        break
-                    if code not in RETRYABLE_CODES:
-                        raise
-                    if code == 504:  # a timeout already cost 90 seconds: skip this model for the rest of the run
-                        self.used_up.add(model)
-                        self.log(f"{model} timed out, using the next model for the rest of the run")
-                        break
-                    self.log(f"{model} busy ({code}), attempt {attempt + 1}")
-                    if attempt < len(self.delays):
-                        time.sleep(self.delays[attempt])
-            else:
-                self.log(f"{model} still busy, trying the next model")
+                    self.log(f"{model} timed out, trying the next model")
+                    break
+                busy += 1
+                self.log(f"{model} busy ({code}), attempt {busy}")
+                if busy > len(self.delays):
+                    self.log(f"{model} still busy, trying the next model")
+                    break
+                time.sleep(self.delays[busy - 1])
         raise last_error or RuntimeError("No Gemini model available")
-
-
 
 
 PLATFORM_NAMES = {"instagram": "Instagram", "youtube": "YouTube", "facebook": "Facebook", "tiktok": "TikTok"}
@@ -262,6 +274,10 @@ class AnalysisError(Exception):
     pass
 
 
+class AiUnavailableError(AnalysisError):
+    """The comments are fine but no model gave a usable answer; stats_report() still works."""
+
+
 class _Picker:
     """Turns the model's comment IDs into real quotes; anything it made up is dropped."""
 
@@ -301,6 +317,45 @@ def parse_analysis(raw: str) -> LlmAnalysis:
         raise AnalysisError(f"LLM returned invalid JSON: {error.error_count()} errors") from error
 
 
+def _post_info(comments: list[Comment]) -> dict:
+    return {
+        "platform": comments[0].platform,
+        "url": next((c.post_url for c in comments if c.post_url), ""),
+        "title": next((c.post_title for c in comments if c.post_title), ""),
+    }
+
+
+def _report_header(comments: list[Comment], post: dict) -> dict:
+    return {
+        "postKey": comments[0].post_key,
+        "platform": post["platform"],
+        "postUrl": post["url"],
+        "postTitle": post["title"] or None,
+    }
+
+
+def stats_report(comments: list[Comment]) -> dict:
+    """The part of the report that needs no AI, clearly labelled. Never charged."""
+    spam = find_spam(comments)
+    return {
+        "reportType": "stats-only",
+        **_report_header(comments, _post_info(comments)),
+        **compute_stats(comments, spam),
+        "commentsAnalysed": 0,
+        "summary": STATS_ONLY_NOTE,
+        # Unknown, not zero: the AI never read the comments.
+        "sentiment": None,
+        "sentimentBreakdown": None,
+        "audienceQuestions": None,
+        "productRequests": None,
+        "purchaseIntent": None,
+        "topComplaints": None,
+        "topPraise": None,
+        "mostLikedComments": [_quote(c) for c in most_liked(comments, spam)],
+        "replyDrafts": None,
+    }
+
+
 def analyze_post(
     comments: list[Comment],
     llm: LlmClient,
@@ -321,30 +376,27 @@ def analyze_post(
     alias_of = {id(c): a for a, c in known.items()}
     # Up to three times as many candidates as drafts: the model drops rhetorical questions and check-ins.
     targets = pick_reply_targets(sample, reply_drafts * 3)
-    first = comments[0]
-    post = {
-        "platform": first.platform,
-        "url": next((c.post_url for c in comments if c.post_url), ""),
-        "title": next((c.post_title for c in comments if c.post_title), ""),
-    }
+    post = _post_info(comments)
     prompt = build_prompt(
         post, stats, [_comment_line(a, c) for a, c in known.items()],
         [alias_of[id(c)] for c in targets], language, brand_context, reply_drafts,
     )
 
+    timeout = SMALL_POST_TIMEOUT if len(sample) <= SMALL_POST else LARGE_POST_TIMEOUT
+    deadline = time.monotonic() + AI_SECONDS_PER_POST
     last_error: Exception | None = None
     for _ in range(2):
         try:
-            raw = llm.generate_json(prompt)
-        except Exception as error:  # API or network failure: skip this post, don't crash the run
-            raise AnalysisError(f"LLM request failed: {error}") from error
+            raw = llm.generate_json(prompt, timeout=timeout, deadline=deadline)
+        except Exception as error:  # API or network failure: don't crash the run
+            raise AiUnavailableError(f"LLM request failed: {error}") from error
         try:
             analysis = parse_analysis(raw)
             break
         except AnalysisError as error:
             last_error = error
     else:
-        raise AnalysisError(str(last_error))
+        raise AiUnavailableError(str(last_error))
 
     negative = set(_clean_ids(analysis.negativeIds, known))
     positive = set(_clean_ids(analysis.positiveIds, known)) - negative
@@ -366,10 +418,8 @@ def analyze_post(
         del reply["_alias"]
 
     return {
-        "postKey": first.post_key,
-        "platform": first.platform,
-        "postUrl": post["url"],
-        "postTitle": post["title"] or None,
+        "reportType": "full",
+        **_report_header(comments, post),
         **stats,
         "commentsAnalysed": analysed,
         "summary": analysis.summary.strip(),
@@ -405,16 +455,15 @@ def to_markdown(report: dict) -> str:
     """A readable version of one report for the key-value store."""
     name = PLATFORM_NAMES.get(report["platform"], "Post")
     title = report.get("postTitle")
-    sentiment = report["sentimentBreakdown"]
     lines = [f"# {name}: {title}" if title else f"# {name} post", ""]
     if report.get("postUrl"):
         lines += [report["postUrl"], ""]
-    lines.append(
-        f"**{_count(report['commentCount'])}** ({report['commentsAnalysed']} analysed) · "
-        f"sentiment: {report['sentiment']} ({_pct(sentiment['positive'])} positive, "
-        f"{_pct(sentiment['negative'])} negative) · spam/bots: {_pct(report['spamShare'])} · "
-        f"questions: {_pct(report['questionShare'])}"
-    )
+    facts = [f"**{_count(report['commentCount'])}** ({report['commentsAnalysed']} analysed)"]
+    if sentiment := report["sentimentBreakdown"]:
+        facts.append(f"sentiment: {report['sentiment']} ({_pct(sentiment['positive'])} positive, "
+                     f"{_pct(sentiment['negative'])} negative)")
+    facts += [f"spam/bots: {_pct(report['spamShare'])}", f"questions: {_pct(report['questionShare'])}"]
+    lines.append(" · ".join(facts))
     lines += ["", report["summary"], ""]
     if report["audienceQuestions"]:
         lines.append("## What the audience is asking")
@@ -425,7 +474,7 @@ def to_markdown(report: dict) -> str:
         lines.append("## What they want")
         lines += [f"- **{r['request']}** ({_count(r['mentions'])}): {r['description']}" for r in report["productRequests"]]
         lines.append("")
-    if report["purchaseIntent"]["mentions"]:
+    if report["purchaseIntent"] and report["purchaseIntent"]["mentions"]:
         lines.append(f"**Purchase intent:** {_count(report['purchaseIntent']['mentions'])} "
                      f"({_pct(report['purchaseIntent']['share'])} of analysed)")
         lines.append("")

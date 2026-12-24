@@ -94,14 +94,14 @@ Store Actors works there, and the dataset picker declares `READ`.
   skipped and not charged.
 - Unanswered question = a comment with a question in it (`?` or a question word) and zero
   replies. Reply drafts go to the most-liked of those.
-- A report is charged only when it is produced. A post the model can't analyse is skipped,
-  logged and not charged.
+- A report is charged only when it is produced. When no model answers, the post gets a free
+  stats-only report (`reportType: "stats-only"`), logged and not charged.
 - Free-plan Apify users: up to 3 reports per run unless they add their own Gemini key.
 
 ## Gemini
 `google-genai`, JSON output with a Pydantic schema, low thinking, temperature 0.2,
-90-second request timeout. Model chain: `gemini-3.8-flash` -> `gemini-3.6-flash` ->
-`gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`. A model whose daily quota is used up
+40-second request timeout (90 above 100 comments), 150 seconds in total per post. Model chain:
+`gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite` -> `gemini-3.8-flash` -> `gemini-3.6-flash`. A model whose daily quota is used up
 is skipped for the rest of the run; a timeout moves straight to the next model; busy
 (429/5xx) gets one short retry. All of this is the Review Insights client, reused.
 
@@ -155,6 +155,8 @@ quote checks, report), `tests/`.
 ## Decisions (Abhishek, 2026-12-18)
 - Default 100 comments per post, maximum 1,000.
 - 2026-12-19: Gemini 3.8 Flash first, 3.6 Flash second (3.6 timed out on every live test call).
+- 2026-12-24: Flash Lite first, time limits per request and per post, and a free stats-only
+  report when AI is down, so small runs pass Apify's daily 5-minute test.
 - TikTok: clockworks (official). apidojo only as a backup later if cost is a complaint.
 - Instagram free plan (15 comments): said in the README and handled in the tool (thin-post
   warning under 20, skip without charge under 10).

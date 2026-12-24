@@ -16,7 +16,7 @@ ANSWER = {
 
 
 class FakeLlm:
-    def generate_json(self, prompt):
+    def generate_json(self, prompt, *, timeout, deadline):
         return json.dumps(ANSWER)
 
 
@@ -31,25 +31,38 @@ def comments_for(post, count, likes=1):
 
 
 def test_actor_charges_only_real_reports(tmp_path, monkeypatch):
+    class DownOnSecondPost(FakeLlm):
+        calls = 0
+
+        def generate_json(self, prompt, **limits):
+            self.calls += 1
+            if self.calls == 2:
+                raise RuntimeError("down")
+            return super().generate_json(prompt, **limits)
+
     kvs = tmp_path / "key_value_stores" / "default"
     kvs.mkdir(parents=True)
-    # One post with enough comments, one thin post with 5: only the first is reported and charged.
-    (kvs / "INPUT.json").write_text(json.dumps({"comments": comments_for("AAA", 12) + comments_for("BBB", 5)}))
+    # Largest post first: a full report (charged), AI down (free stats only), too few comments (skipped).
+    (kvs / "INPUT.json").write_text(json.dumps(
+        {"comments": comments_for("AAA", 12) + comments_for("CCC", 11) + comments_for("BBB", 5)}))
     monkeypatch.setenv("APIFY_LOCAL_STORAGE_DIR", str(tmp_path))
     monkeypatch.setenv("ACTOR_TEST_PAY_PER_EVENT", "true")
     monkeypatch.setenv("ACTOR_USE_CHARGING_LOG_DATASET", "true")
 
     try:
-        asyncio.run(run(llm=FakeLlm()))
+        asyncio.run(run(llm=DownOnSecondPost()))
     except SystemExit as exit_:  # the SDK exits the process when the Actor finishes
         assert exit_.code in (0, None)
 
     items = read_items(tmp_path / "datasets" / "default")
-    assert [i["postUrl"] for i in items] == ["https://www.instagram.com/p/AAA/"]
+    assert [(i["postUrl"], i["reportType"]) for i in items] == [
+        ("https://www.instagram.com/p/AAA/", "full"), ("https://www.instagram.com/p/CCC/", "stats-only")]
     assert "secret_user" not in json.dumps(items)
     charges = [c for c in read_items(tmp_path / "datasets" / "charging-log") if c["event_name"] == "post-report"]
     assert sum(c["charged_count"] for c in charges) == 1
-    assert (kvs / "REPORT").read_text().startswith("# Instagram post")
+    markdown = (kvs / "REPORT").read_text()
+    assert markdown.startswith("# Instagram post")
+    assert "Stats only, AI analysis unavailable, not charged" in markdown
 
 
 def test_thin_post_note():

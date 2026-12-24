@@ -8,7 +8,16 @@ from decimal import Decimal
 
 from apify import Actor
 
-from src.analyzer import PLATFORM_NAMES, AnalysisError, GeminiClient, LlmClient, analyze_post, to_markdown
+from src.analyzer import (
+    PLATFORM_NAMES,
+    AiUnavailableError,
+    AnalysisError,
+    GeminiClient,
+    LlmClient,
+    analyze_post,
+    stats_report,
+    to_markdown,
+)
 from src.normalize import Comment, normalize_all
 from src.sources import SCRAPERS, InputError, cost_cap, group_links, scraper_input
 
@@ -178,7 +187,7 @@ async def run(llm: LlmClient | None = None) -> None:
 
         store = await Actor.open_key_value_store()
         markdown_parts: list[str] = []
-        done = skipped = 0
+        done = skipped = stats_only = 0
         for number, comments in enumerate(ordered, 1):
             note = thin_post_note(comments) if comments[0].post_key in from_links else None
             if note:
@@ -194,6 +203,14 @@ async def run(llm: LlmClient | None = None) -> None:
                     reply_drafts=int(actor_input.get("replyDrafts", 3)),
                     brand_context=actor_input.get("brandContext") or "",
                 )
+            except AiUnavailableError as error:
+                stats_only += 1
+                Actor.log.warning(f"AI analysis unavailable for {comments[0].post_url or 'a post'}: {error}. "
+                                  "Saving a free stats-only report (not charged)")
+                report = stats_report(comments)
+                await Actor.push_data(report)
+                markdown_parts.append(to_markdown(report))
+                continue
             except AnalysisError as error:
                 skipped += 1
                 Actor.log.warning(f"Skipped {comments[0].post_url or 'a post'}: {error} (not charged)")
@@ -209,6 +226,8 @@ async def run(llm: LlmClient | None = None) -> None:
         if markdown_parts:
             await store.set_value("REPORT", "\n---\n\n".join(markdown_parts), content_type="text/markdown")
         message = f"Done: {done} report(s), {skipped} skipped"
+        if stats_only:
+            message += f", {stats_only} stats only (AI analysis unavailable, not charged)"
         if limit is not None and requested > limit:
             message += f" (free plan limit: {limit} posts per run)"
         if skipped:
