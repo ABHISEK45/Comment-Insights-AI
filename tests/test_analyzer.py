@@ -1,9 +1,10 @@
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from src.analyzer import AnalysisError, analyze_post, build_prompt, to_markdown
+from src.analyzer import AiUnavailableError, AnalysisError, analyze_post, build_prompt, stats_report, to_markdown
 from src.normalize import Comment
 
 BASE = datetime(2026, 12, 1, tzinfo=timezone.utc)
@@ -58,9 +59,11 @@ class FakeLlm:
     def __init__(self, answers):
         self.answers = list(answers)
         self.prompts = []
+        self.timeouts = []
 
-    def generate_json(self, prompt):
+    def generate_json(self, prompt, *, timeout, deadline):
         self.prompts.append(prompt)
+        self.timeouts.append(timeout)
         return self.answers.pop(0)
 
 
@@ -92,24 +95,25 @@ def test_report_uses_only_real_comments():
 
 def test_retries_once_on_bad_json_then_fails():
     llm = FakeLlm(["nope", "still nope"])
-    with pytest.raises(AnalysisError):
+    with pytest.raises(AiUnavailableError):
         analyze_post(make_comments(), llm)
     assert len(llm.prompts) == 2
 
 
 def test_thin_post_is_not_analysed():
     llm = FakeLlm([])
-    with pytest.raises(AnalysisError, match="usable comments"):
+    with pytest.raises(AnalysisError, match="usable comments") as caught:
         analyze_post(make_comments()[:5], llm)
+    assert not isinstance(caught.value, AiUnavailableError)  # skipped, no stats-only report
     assert llm.prompts == []
 
 
 def test_llm_failure_becomes_analysis_error():
     class Broken:
-        def generate_json(self, prompt):
+        def generate_json(self, prompt, *, timeout, deadline):
             raise RuntimeError("down")
 
-    with pytest.raises(AnalysisError, match="down"):
+    with pytest.raises(AiUnavailableError, match="down"):
         analyze_post(make_comments(), Broken())
 
 
@@ -126,3 +130,25 @@ def test_reply_drafts_capped_at_requested_count():
     report = analyze_post(make_comments(), llm, reply_drafts=1)
     assert [d["draftReply"] for d in report["replyDrafts"]] == ["a"]
     assert "c1, c5, c8" in llm.prompts[0]  # three candidates for one draft
+
+
+def test_small_posts_get_a_shorter_timeout():
+    small, large = FakeLlm([json.dumps(ANSWER)]), FakeLlm([json.dumps(ANSWER)])
+    analyze_post(make_comments(), small)
+    analyze_post([replace(make_comments()[0], comment_id=str(i), text=f"Nice one {i}") for i in range(101)], large)
+    assert small.timeouts == [40] and large.timeouts == [90]
+
+
+def test_stats_report_is_labelled_and_claims_nothing_from_ai():
+    full = analyze_post(make_comments(), FakeLlm([json.dumps(ANSWER)]))
+    report = stats_report(make_comments())
+    assert list(report) == list(full)  # same fields, so exports keep their columns
+    assert (full["reportType"], report["reportType"]) == ("full", "stats-only")
+    assert report["summary"] == "Stats only, AI analysis unavailable, not charged"
+    assert report["commentCount"] == 11 and report["spamCount"] == 1 and report["commentsAnalysed"] == 0
+    assert report["sentiment"] is None and report["topComplaints"] is None and report["replyDrafts"] is None
+    assert report["mostLikedComments"] == full["mostLikedComments"]
+
+    markdown = to_markdown(report)
+    assert "Stats only, AI analysis unavailable, not charged" in markdown and "## Most-liked comments" in markdown
+    assert "sentiment" not in markdown

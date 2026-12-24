@@ -6,6 +6,7 @@
             "title": "Overview",
             "transformation": {
                 "fields": [
+                    "reportType",
                     "platform",
                     "postUrl",
                     "commentCount",
@@ -20,6 +21,10 @@
             "display": {
                 "component": "table",
                 "properties": {
+                    "reportType": {
+                        "label": "Report",
+                        "format": "text"
+                    },
                     "platform": {
                         "label": "Platform",
                         "format": "text"

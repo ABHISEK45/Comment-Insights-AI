@@ -62,6 +62,7 @@ Most other comment datasets work too if they have a text field. Use **Field mapp
 
 ```json
 {
+  "reportType": "full",
   "platform": "instagram",
   "postUrl": "https://www.instagram.com/p/DEMO123/",
   "commentCount": 100,
@@ -110,7 +111,7 @@ For Google Maps, Trustpilot, Amazon and app store reviews, use [Review Insights 
 - On the Apify free plan, one run makes up to 3 reports. With a paid Apify plan, or your own Gemini key, there is no such limit.
 - Draft replies are suggestions. Read them before posting; the AI only knows what's in the post and its comments.
 - Comment text is sent to Google Gemini to find themes. Without your own key, the tool may use Gemini's free tier, where Google may use the submitted text to improve its products. Comments are public, but if that matters to you, add your own paid Gemini key.
-- If the AI service is busy and a post can't be analysed, it is skipped and you are not charged for it. Run it again later.
+- If the AI service is unavailable, you get a free report with only the calculated stats and the most-liked comments. It has `"reportType": "stats-only"`, its AI fields are empty (`null`), and you are not charged for it. Run it again later for the full report.
 - The spam share comes from simple, transparent rules: links, "check my profile" style self-promotion, scam phrases, phone numbers, and the same text posted three or more times. Spam is counted but left out of the analysis.
 
 ## Use your own Gemini key (optional)
@@ -126,6 +127,6 @@ pip install -r requirements.txt pytest
 pytest
 ```
 
-The Actor needs `GEMINI_API_KEY`, set as a secret environment variable in the Apify Console. Optional: `GEMINI_MODEL` (default `gemini-3.8-flash`) and `GEMINI_FALLBACK_MODELS` (comma separated, default `gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`), tried in order when a model is busy, timed out or out of daily quota.
+The Actor needs `GEMINI_API_KEY`, set as a secret environment variable in the Apify Console. Optional: `GEMINI_MODEL` (default `gemini-3.5-flash-lite`) and `GEMINI_FALLBACK_MODELS` (comma separated, default `gemini-3.1-flash-lite,gemini-3.8-flash,gemini-3.6-flash`), tried in order when a model is busy, timed out or out of daily quota. One request may take 40 seconds (90 for posts with more than 100 comments), and all AI requests for one post together 150 seconds.
 
 Code layout: `src/sources.py` checks links and builds each scraper's input and cost cap, `src/normalize.py` maps scraper fields to one comment shape, `src/stats.py` computes the numbers, spam and sample, `src/analyzer.py` builds the prompt, checks the AI answer and assembles the report, `src/main.py` is the Actor entry point. See `PLAN.md` for the design.
