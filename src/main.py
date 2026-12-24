@@ -160,8 +160,16 @@ async def run(llm: LlmClient | None = None) -> None:
             max_posts = min(max_posts, limit)
 
         notes: list[str] = []
+        # Don't let the user pay the scraper for posts their maximum charge leaves no report for.
+        affordable = Actor.get_charging_manager().calculate_max_event_charge_count_within_limit(REPORT_EVENT)
+        fetch_limit = max_posts if affordable is None else min(max_posts, max(1, affordable))
+        links = [u for u in actor_input.get("postUrls") or [] if (u or "").strip()]
+        if fetch_limit < min(max_posts, len(links)):
+            note = f"The maximum charge for this run covers {fetch_limit} report(s), so only {fetch_limit} post(s) are fetched"
+            Actor.log.warning(note)
+            notes.append(note)
         try:
-            records, scraped = await load_records(actor_input, max_posts, notes)
+            records, scraped = await load_records(actor_input, fetch_limit, notes)
         except InputError as error:
             await Actor.fail(status_message=str(error))
             return
@@ -174,7 +182,7 @@ async def run(llm: LlmClient | None = None) -> None:
             await Actor.fail(status_message="Could not find comment text in the input records.")
             return
         ordered = sorted(groups.values(), key=len, reverse=True)[:max_posts]
-        requested = max(len(groups), len([u for u in actor_input.get("postUrls") or [] if (u or "").strip()]))
+        requested = max(len(groups), len(links))
         if limit is not None and requested > limit:
             Actor.log.warning(
                 f"Apify free plan: up to {limit} reports per run. Upgrade your Apify plan "

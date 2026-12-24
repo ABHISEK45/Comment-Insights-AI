@@ -27,6 +27,15 @@ def test_spam_signals():
     assert find_spam(comments) == {"c1", "c2", "c3", "c4", "c5", "c6", "c7"}
 
 
+def test_buyer_questions_are_not_spam():
+    comments = [
+        make(1, "Can you DM me the price?"), make(2, "Is the link in bio?"), make(3, "please whatsapp me the price"),
+        make(4, "Where can I buy this?"), make(5, "where can i buy this"), make(6, "Where can I buy this??"),
+        make(7, "DM me to earn daily"), make(8, "Free stuff, link in my bio"), make(9, "WhatsApp me for signals"),
+    ]
+    assert find_spam(comments) == {"c7", "c8", "c9"}
+
+
 def test_questions():
     assert is_question("price?")
     assert is_question("How do you edit your videos")

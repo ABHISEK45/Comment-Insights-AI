@@ -68,7 +68,7 @@ Field names we read (output of each scraper):
 
 Personal data we never read or output: `ownerUsername`, `owner`, `author`, `name`,
 `profileName`, `profileUrl`, `profileId`, `uniqueId`, `uid`, avatars, `mentions`.
-@handles inside comment text are replaced with `@user` before the text is sent to the
+@handles and emails inside comment text are replaced with `@user` and `[email]` before the text is sent to the
 model or quoted. The scrapers do still fetch usernames (they always do); we drop them as
 soon as we read the dataset.
 
@@ -86,7 +86,7 @@ Store Actors works there, and the dataset picker declares `READ`.
   dropped, and a theme with no real comment behind it is dropped.
 - Spam/bot share is computed in code with simple signals: links, "check my profile / DM
   me / follow back", crypto or WhatsApp promos, phone numbers, the same text posted 3+
-  times. Spam comments are excluded from the analysis but counted.
+  times (questions excepted). Spam comments are excluded from the analysis but counted.
 - Large posts are sampled in code (no form field): all comments up to 300 go to the model;
   above that the 50 most-liked always go in, then the newest, up to 300. Stats use every comment.
 - Thin posts: under 20 comments the log and status say so ("Instagram returned 15 comments;

@@ -39,14 +39,16 @@ class Comment:
 
 
 _TAG = re.compile(r"<br\s*/?>|</?p>|</?b>|</?i>", re.IGNORECASE)
-_HANDLE = re.compile(r"(?<![\w.])@[\w.]{2,30}")
+_EMAIL = re.compile(r"[\w.+-]{0,64}\w@[\w-]+(?:\.[\w-]+)+")
+_HANDLE = re.compile(r"@[\w.·-]{2,}")  # YouTube handles may contain - and ·
 
 
 def clean_text(value: Any) -> str:
-    """Tidy whitespace and HTML, and replace @handles so no username reaches a report."""
+    """Tidy whitespace and HTML, and replace emails and @handles so no personal data reaches a report."""
     if not value or not isinstance(value, (str, int, float)):
         return ""
     text = _TAG.sub(" ", str(value))
+    text = _EMAIL.sub("[email]", text)
     text = _HANDLE.sub("@user", text)
     return " ".join(text.split())
 
@@ -159,6 +161,10 @@ def post_key_of(url: str) -> str:
     youtube = re.search(r"[?&]v=([\w-]{6,})", url)
     if youtube:
         return f"youtube:{youtube.group(1)}"
+    # Many Facebook links carry the post ID only in the query (permalink.php, photo, groups).
+    facebook = re.search(r"[?&](?:story_fbid|fbid|multi_permalinks)=(\w+)", url)
+    if facebook and platform_of_url(url) == "facebook":
+        return f"facebook:{facebook.group(1)}"
     return url.split("?")[0].split("#")[0].rstrip("/").lower().replace("://www.", "://").replace("://m.", "://")
 
 
