@@ -100,6 +100,12 @@ def test_retries_once_on_bad_json_then_fails():
     assert len(llm.prompts) == 2
 
 
+def test_empty_answer_is_not_a_report():
+    llm = FakeLlm(['{"summary": " ", "sentiment": "neutral"}'] * 2)
+    with pytest.raises(AiUnavailableError, match="empty"):
+        analyze_post(make_comments(), llm)
+
+
 def test_thin_post_is_not_analysed():
     llm = FakeLlm([])
     with pytest.raises(AnalysisError, match="usable comments") as caught:

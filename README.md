@@ -14,7 +14,7 @@ It works for creators, brands, social media managers and agencies who don't have
 - **Draft replies** for the most-liked questions that have no replies yet
 - A readable **Markdown report** in the key-value store (`REPORT`)
 
-All numbers are calculated from the comments, not guessed by AI. Every quote is copied from a real comment. Commenter names and @handles never appear in the report.
+All numbers are calculated from the comments, not guessed by AI. Every quote is copied from a real comment. Commenter names, @handles and email addresses are left out of the report.
 
 ## How much does comment analysis cost?
 
@@ -29,7 +29,7 @@ What one post costs in total when you paste a link, at the default 100 comments 
 
 **This tool charges $0.15 per post report**, plus a tiny $0.00005 start fee per run. You pay only for reports that are produced: if a post can't be analysed, it isn't charged.
 
-The comments are fetched by Apify's own comments scraper for each platform, which bills **your** Apify account separately: [Instagram Comments Scraper](https://apify.com/apify/instagram-comment-scraper), [YouTube Comments Scraper](https://apify.com/streamers/youtube-comments-scraper), [Facebook Comments Scraper](https://apify.com/apify/facebook-comments-scraper) and [TikTok Comments Scraper](https://apify.com/clockworks/tiktok-comments-scraper). The prices above are for the Apify free plan; paid plans pay less per comment. The Actor asks each scraper for exactly the number of comments you chose and sets a spending limit on its run, so it can't run away. You pay only for the comments actually fetched.
+The comments are fetched by Apify's own comments scraper for each platform, which bills **your** Apify account separately: [Instagram Comments Scraper](https://apify.com/apify/instagram-comment-scraper), [YouTube Comments Scraper](https://apify.com/streamers/youtube-comments-scraper), [Facebook Comments Scraper](https://apify.com/apify/facebook-comments-scraper) and [TikTok Comments Scraper](https://apify.com/clockworks/tiktok-comments-scraper). The prices above are for the Apify free plan; paid plans pay less per comment. The Actor asks each scraper for exactly the number of comments you chose and sets a spending limit on its run, so it can't run away. You pay only for the comments actually fetched. If you set a maximum charge for the run, only as many posts are fetched as it covers reports for.
 
 **Already scraped the comments?** Pick that dataset instead and you pay only the $0.15 per post.
 
@@ -112,7 +112,7 @@ For Google Maps, Trustpilot, Amazon and app store reviews, use [Review Insights 
 - Draft replies are suggestions. Read them before posting; the AI only knows what's in the post and its comments.
 - Comment text is sent to Google Gemini to find themes. Without your own key, the tool may use Gemini's free tier, where Google may use the submitted text to improve its products. Comments are public, but if that matters to you, add your own paid Gemini key.
 - If the AI service is unavailable, you get a free report with only the calculated stats and the most-liked comments. It has `"reportType": "stats-only"`, its AI fields are empty (`null`), and you are not charged for it. Run it again later for the full report.
-- The spam share comes from simple, transparent rules: links, "check my profile" style self-promotion, scam phrases, phone numbers, and the same text posted three or more times. Spam is counted but left out of the analysis.
+- The spam share comes from simple, transparent rules: links, "check my profile" style self-promotion, scam phrases, phone numbers, and the same text posted three or more times (repeated questions are kept). Spam is counted but left out of the analysis.
 
 ## Use your own Gemini key (optional)
 

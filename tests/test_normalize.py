@@ -84,6 +84,15 @@ def test_group_by_post_and_drop_duplicates():
     assert sorted(len(g) for g in groups.values()) == [1, 2]
 
 
+def test_facebook_posts_with_the_id_in_the_query_stay_apart():
+    page = "https://www.facebook.com/"
+    links = ["permalink.php?story_fbid=1&id=2", "permalink.php?story_fbid=9&id=2", "photo/?fbid=5&set=a", "photo/?fbid=6"]
+    groups = normalize_all([{**FACEBOOK, "facebookUrl": page + link} for link in links], now=NOW)
+    assert len(groups) == 4
+    assert post_key_of(page + "permalink.php?story_fbid=1&id=2") == post_key_of(
+        "https://m.facebook.com/story.php?id=2&story_fbid=1&ref=share")
+
+
 def test_field_mapping():
     record = {"msg": "hello there", "hearts": 4, "thread": "https://example.com/post/1"}
     c = normalize(record, 5, {"textField": "msg", "likesField": "hearts", "postField": "thread"})
@@ -98,7 +107,9 @@ def test_parsers():
     assert parse_date(1672531200).year == 2023
     assert parse_date("garbage") is None
     assert clean_text("a<br>b  @some.one!") == "a b @user!"
-    assert clean_text("mail me at x@y.com") == "mail me at x@y.com"
+    assert clean_text("@john-smith hi, wow...@jane_d and @a·b") == "@user hi, wow...@user and @user"
+    assert clean_text("mail me at jane.doe+x@mail.example.com!") == "mail me at [email]!"
+    assert clean_text("meet @ 5pm") == "meet @ 5pm"
     assert post_key_of("https://youtu.be/x?v=abcdefg") == "youtube:abcdefg"
 
 

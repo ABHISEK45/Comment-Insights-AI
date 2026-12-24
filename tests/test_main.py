@@ -65,6 +65,52 @@ def test_actor_charges_only_real_reports(tmp_path, monkeypatch):
     assert "Stats only, AI analysis unavailable, not charged" in markdown
 
 
+def test_maximum_charge_limits_what_is_scraped(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.sources import InputError
+
+    fetched, messages = [], []
+
+    async def fake_scrape(platform, urls, per_post):
+        fetched.extend(urls)
+        raise InputError("stop here")
+
+    class FakeActor:  # the real one can start only once per process
+        log = SimpleNamespace(warning=messages.append)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *error):
+            return False
+
+        async def get_input(self):
+            return {"postUrls": [f"https://www.instagram.com/p/POST{i}/" for i in range(5)]}
+
+        def is_at_home(self):
+            return False
+
+        def get_charging_manager(self):
+            return SimpleNamespace(calculate_max_event_charge_count_within_limit=lambda event: self.affordable)
+
+        async def set_status_message(self, message):
+            pass
+
+        async def fail(self, status_message):
+            pass
+
+    monkeypatch.setattr("src.main.scrape_platform", fake_scrape)
+    monkeypatch.setattr("src.main.Actor", FakeActor())
+    for affordable, expected in ((2, 2), (0, 1), (5, 5), (None, 5)):
+        fetched.clear()
+        messages.clear()
+        FakeActor.affordable = affordable
+        asyncio.run(run(llm=FakeLlm()))
+        assert len(fetched) == expected
+        assert any("maximum charge" in m for m in messages) == (expected < 5)
+
+
 def test_thin_post_note():
     def make(n, platform="instagram"):
         return [Comment(str(i), "k", "https://u", "", platform, "t", 0, 0, None, False, False) for i in range(n)]

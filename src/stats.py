@@ -16,9 +16,10 @@ MIN_DUPLICATE_CHARS = 15
 _LINK = re.compile(r"https?://|www\.|\b[\w-]+\.(?:com|net|org|io|ly|me|xyz|link|shop|store)/", re.IGNORECASE)
 _PHONE = re.compile(r"\+?\d[\d\s().-]{8,}\d")
 _SPAM_PHRASES = re.compile(
-    r"check (?:out )?my (?:profile|bio|page|channel|account)|link in (?:my )?bio|\bdm me\b|"
-    r"message me on|follow (?:me|back)|\bf4f\b|\bsub4sub\b|\bl4l\b|subscribe to my|visit my (?:page|channel)|"
-    r"(?:whats ?app|telegram)\s*(?:me|[:+@])|contact (?:him|her|them|me) (?:on|via)|binary option|"
+    r"check (?:out )?my (?:profile|bio|page|channel|account)|link in my bio|"
+    r"\bdm me (?:to (?:earn|learn|join|start)|for (?:promo|collab|shout ?out))|"
+    r"message me on (?:whats ?app|telegram)|follow (?:me|back)|\bf4f\b|\bsub4sub\b|\bl4l\b|subscribe to my|visit my (?:page|channel)|"
+    r"(?:whats ?app|telegram)\s*(?:me\b(?! (?:the|your|price|link|details)\b)|[:+@])|contact (?:him|her|them|me) (?:on|via)|binary option|"
     r"investment (?:manager|platform|expert)|earn \$|make money (?:online|from home)|onlyfans|promote it on",
     re.IGNORECASE,
 )
@@ -35,7 +36,8 @@ def _dup_key(text: str) -> str:
 
 def find_spam(comments: list[Comment]) -> set[str]:
     """IDs of comments that look like spam or bots: links, self-promotion, scam phrases,
-    phone numbers, or the same longer text posted three or more times."""
+    phone numbers, or the same longer text posted three or more times. A repeated question is
+    not spam: it is what many people want to know."""
     counts = Counter(_dup_key(c.text) for c in comments if len(_dup_key(c.text)) >= MIN_DUPLICATE_CHARS)
     spam = set()
     for c in comments:
@@ -44,7 +46,7 @@ def find_spam(comments: list[Comment]) -> set[str]:
             _LINK.search(c.text)
             or _PHONE.search(c.text)
             or _SPAM_PHRASES.search(c.text)
-            or (len(key) >= MIN_DUPLICATE_CHARS and counts[key] >= MIN_DUPLICATES)
+            or (len(key) >= MIN_DUPLICATE_CHARS and counts[key] >= MIN_DUPLICATES and not is_question(c.text))
         ):
             spam.add(c.comment_id)
     return spam

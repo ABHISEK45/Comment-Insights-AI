@@ -312,9 +312,12 @@ class _Picker:
 
 def parse_analysis(raw: str) -> LlmAnalysis:
     try:
-        return LlmAnalysis.model_validate_json(raw)
+        analysis = LlmAnalysis.model_validate_json(raw)
     except ValidationError as error:
         raise AnalysisError(f"LLM returned invalid JSON: {error.error_count()} errors") from error
+    if not analysis.summary.strip():  # valid JSON but nothing in it: must not be charged
+        raise AnalysisError("LLM returned an empty analysis")
+    return analysis
 
 
 def _post_info(comments: list[Comment]) -> dict:
